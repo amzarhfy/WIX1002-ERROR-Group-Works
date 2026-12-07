@@ -6,14 +6,24 @@
 | Course | WIX1002 — Fundamentals of Programming |
 | Institution | Universiti Malaya |
 | Document | Technical Design — Feature 2 Budget Planner |
-| Version | 0.3 |
-| Document Status | DRAFT |
-| Usage Readiness | NOT approved — proposal for review |
+| Version | 1.0 |
+| Document Status | APPROVED |
+| Usage Readiness | Approved for operational use and implementation reference |
 | Authority Basis | `FEATURE_2_BUDGET_PLANNER.md` v1.0; `INTEGRATION_ARCHITECTURE.md` v1.0; `CROSS_FEATURE_DATA_CONTRACTS.md` v1.0; `PROJECT_OVERVIEW.md` v1.0; `WIX1002_PROJECT_GUIDELINES.md` v1.0; cross-reference: `FEATURE_3_ARCHITECTURE.md` §8 (PR #21) |
 | Prepared For | Fawwaz (Feature 2 Owner) |
 | Review Required | Fawwaz → Khairul (backend consistency) → Project Leader approval |
 
-> **This document is a DRAFT proposal.** It resolves the deferred technical decisions listed in
+> **v1.0 promotion (this version):** promoted from v0.3 DRAFT to v1.0 APPROVED after the
+> Feature 2 backend development milestone was merged through PR #23: the four review rounds
+> (F1 integration review, two Project Leader design/implementation reviews with verification
+> evidence, and the F1 follow-up) were resolved, the backend passes its 89-test suite, and the
+> document served as the approved implementation reference for that milestone. Technical
+> maturity labels inside the document (PROPOSAL items such as the Balanced Consideration
+> weighting, the BOF category-month definition, shared ID counter prefix registry and both
+> cross-feature adapters) remain accurate and in force: document approval is distinct from
+> their individual joint-contract approvals.
+>
+> **Prior status (v0.3): DRAFT proposal.** It resolves the deferred technical decisions listed in
 > `FEATURE_2_BUDGET_PLANNER.md` §27 for Feature 2 only. Nothing here is approved until it passes
 > change control per `DOCUMENT_AUTHORITY_AND_CHANGE_CONTROL.md`. Where it derives from the
 > team's earlier code-generation working prompt, all contradictions with the approved baseline
