@@ -19,7 +19,7 @@ public class Q2{
         
         for(int i = 0 ; i < chars.length ; i++){
             boolean isuppercase = Character.isUpperCase(chars[i]);
-            if (isuppercase = false) break;
+            if (isuppercase == false) break;
             else {
             if (i + 1 < chars.length && chars[i] == chars[i + 1]) {
                     count++;
