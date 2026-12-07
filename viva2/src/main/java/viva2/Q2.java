@@ -2,14 +2,15 @@
  * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
  * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
  */
-package errorocc8.viva2;
+package viva2;
 import java.util.*;
 
 /**
  *
  * @author fawwa
  */
-public class q2 {
+
+public class Q2{
     
     public static String compress(String message){
         char[]chars= message.toCharArray();
