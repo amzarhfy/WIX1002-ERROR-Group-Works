@@ -92,6 +92,129 @@ public interface EvidencePayload {
             String budgetPeriodId) implements EvidencePayload {
     }
 
+    /** F1 actual transaction record consumed verbatim from Feature 1's
+     * {@code Transaction} model. {@code relatedTransactionId} is null for
+     * standard transactions and links a refund to its original expense. */
+    record F1TransactionPayload(
+            String transactionId,
+            java.time.LocalDate date,
+            String description,
+            java.math.BigDecimal amount,
+            String type,
+            String role,
+            String transactionCategoryId,
+            String relatedTransactionId) implements EvidencePayload {
+    }
+
+    /** F1 selected-month financial summary consumed verbatim from Feature 1's
+     * {@code FinancialSummaryService.calculate(...)}, paired with source counts
+     * and the actual F1 opening-balance start date boundary. */
+    record F1PeriodSummaryPayload(
+            java.time.YearMonth period,
+            java.math.BigDecimal totalIncome,
+            java.math.BigDecimal grossExpenses,
+            java.math.BigDecimal refundReceived,
+            java.math.BigDecimal netExpenses,
+            java.math.BigDecimal netCashFlow,
+            int sourceTransactionCount,
+            int excludedSavingsInterestCount,
+            java.time.LocalDate openingBalanceStartDate) implements EvidencePayload {
+    }
+
+    /** F1 current Available Balance consumed verbatim from Feature 1's
+     * {@code AccountBookService.currentAvailableBalance(...)}, disclosing the
+     * AVAILABLE_BALANCE-bucket adjustment IDs consumed and the opening-balance
+     * boundary note. Defensively copies {@code adjustmentIds}. */
+    record F1AvailableBalancePayload(
+            java.math.BigDecimal balance,
+            java.time.LocalDate asOfDate,
+            String[] adjustmentIds,
+            int adjustmentCount,
+            String periodScopeNote) implements EvidencePayload {
+
+        public F1AvailableBalancePayload {
+            adjustmentIds = adjustmentIds == null
+                    ? new String[0]
+                    : adjustmentIds.clone();
+        }
+
+        @Override
+        public String[] adjustmentIds() {
+            return adjustmentIds.clone();
+        }
+    }
+
+    /** F1 current savings position consumed verbatim from Feature 1's
+     * {@code SavingsService}. Defensively copies {@code targetIds}. */
+    record F1SavingsPayload(
+            java.math.BigDecimal emergencyBalance,
+            java.math.BigDecimal totalActualSavings,
+            String[] targetIds,
+            int targetCount,
+            int movementCount) implements EvidencePayload {
+
+        public F1SavingsPayload {
+            targetIds = targetIds == null
+                    ? new String[0]
+                    : targetIds.clone();
+        }
+
+        @Override
+        public String[] targetIds() {
+            return targetIds.clone();
+        }
+    }
+
+    /** F1 debt account with verified outstanding balance, consumed verbatim
+     * from Feature 1's {@code DebtAccount} and debt history sequence. Accounts
+     * lacking a verified outstanding balance travel as INSUFFICIENT with
+     * {@link NoPayload}, never defaulted to zero. */
+    record F1DebtAccountPayload(
+            String debtAccountId,
+            String category,
+            String status,
+            java.math.BigDecimal baselineOutstanding,
+            java.math.BigDecimal currentOutstanding,
+            String balanceContext,
+            java.time.LocalDate lastUpdatedDate,
+            int historySequence) implements EvidencePayload {
+    }
+
+    /** F1 debt payment allocation consumed verbatim from Feature 1's
+     * {@code DebtPaymentAllocation}. {@code installmentId} is nullable. */
+    record F1DebtPaymentAllocationPayload(
+            String allocationId,
+            String transactionId,
+            String debtAccountId,
+            String installmentId,
+            java.math.BigDecimal amount) implements EvidencePayload {
+    }
+
+    /** F1 PayLater/BNPL installment record consumed verbatim from Feature 1's
+     * {@code PayLaterInstallment}. {@code outstandingVerifiedAsOf} is nullable
+     * (e.g. version-1 records loaded without a verification date). */
+    record F1PayLaterInstallmentPayload(
+            String installmentId,
+            String debtAccountId,
+            java.math.BigDecimal amount,
+            java.time.LocalDate dueDate,
+            java.math.BigDecimal outstandingAmount,
+            java.time.LocalDate outstandingVerifiedAsOf,
+            String verificationNote) implements EvidencePayload {
+    }
+
+    /** F1 recurring subscription record consumed verbatim from Feature 1's
+     * {@code Subscription}. {@code trialEndDate} is nullable. */
+    record F1SubscriptionPayload(
+            String subscriptionId,
+            String name,
+            java.math.BigDecimal expectedAmount,
+            String frequency,
+            java.time.LocalDate nextRenewalDate,
+            String status,
+            java.time.LocalDate trialEndDate) implements EvidencePayload {
+    }
+
     /** Items that carry no payload body: e.g. a required family the
      * boundary could not serve, represented with its availability and an
      * explanatory reason. The presence of this item discloses that the
