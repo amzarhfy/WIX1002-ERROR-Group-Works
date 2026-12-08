@@ -48,7 +48,7 @@ import com.errorocc8.smartsttudentbudgettracker.store.TransactionStore;
  * <p>Scope: construction wiring and boundary validation only. Scoring,
  * snapshots, persistence and AI are absent by design (D-3 Option B).</p>
  */
-class Wp0902CompositionRootTest {
+class Wp0702CompositionRootTest {
 
     private static final java.nio.file.Path TEST_DIR = java.nio.file.Path.of(
             System.getProperty("java.io.tmpdir"), "wp0902-tests");

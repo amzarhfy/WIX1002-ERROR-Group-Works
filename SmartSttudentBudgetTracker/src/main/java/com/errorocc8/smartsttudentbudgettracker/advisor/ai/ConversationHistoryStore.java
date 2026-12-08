@@ -192,6 +192,155 @@ public class ConversationHistoryStore {
         }
     }
 
+    /**
+     * Reads every persisted conversation transcript (G-11, spec §9/BR-22):
+     * one {@link ConversationTranscript} per valid record, ordered as
+     * written. Safe against missing (empty result), empty (header-only,
+     * empty result) and malformed/corrupt records (fail closed with
+     * {@code PersistenceFormatException} — never silently skipped, so a
+     * corrupt file cannot be mistaken for a complete history). The result is
+     * a defensive copy; no mutable internal storage is exposed.
+     *
+     * @return the persisted transcripts (possibly empty; never null)
+     * @throws IOException on read failure
+     * @throws PersistenceFormatException on a malformed or unknown-schema
+     *         history file
+     */
+    public ConversationTranscript[] readAllTranscripts()
+            throws IOException, PersistenceFormatException {
+        // CR01-07: the read path takes the SAME dual lock as append/purge
+        // (JVM monitor + OS-level FileChannel.lock on the sibling .lock
+        // file), so a concurrent append or purge in another process cannot
+        // be half-read.
+        synchronized (JVM_MONITOR) {
+            return readAllTranscriptsLocked();
+        }
+    }
+
+    /** Caller must hold the JVM monitor; acquires the OS-level file lock. */
+    private ConversationTranscript[] readAllTranscriptsLocked()
+            throws IOException, PersistenceFormatException {
+        if (!Files.exists(historyPath)) {
+            return new ConversationTranscript[0];
+        }
+        Path parent = historyPath.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        try (FileChannel lockChannel = FileChannel.open(lockPath,
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                FileLock ignoredLock = lockChannel.lock()) {
+            if (!Files.exists(historyPath)) {
+                return new ConversationTranscript[0];
+            }
+            if (!Files.isRegularFile(historyPath)) {
+                throw new IOException("Conversation history path is not a regular file: "
+                        + historyPath);
+            }
+            String[] lines = TxtRecordCodec.readLines(historyPath);
+            if (lines.length == 0) {
+                return new ConversationTranscript[0];
+            }
+            TxtRecordCodec.validateHeader(lines[0], ENTITY_NAME, SCHEMA_VERSION);
+            ConversationTranscript[] transcripts = new ConversationTranscript[lines.length];
+            int count = 0;
+            for (int i = 1; i < lines.length; i++) {
+                String line = lines[i];
+                if (line.isBlank()) {
+                    continue;
+                }
+                String[] fields = TxtRecordCodec.decodeRecord(line);
+                if (fields.length != 4 || fields[0] == null) {
+                    throw new PersistenceFormatException(
+                            "Corrupt conversation history record at line "
+                            + (i + 1) + ".");
+                }
+                transcripts[count++] = new ConversationTranscript(fields[0],
+                        fields[1], fields[2], fields[3]);
+            }
+            ConversationTranscript[] exact = new ConversationTranscript[count];
+            System.arraycopy(transcripts, 0, exact, 0, count);
+            return exact;
+        }
+    }
+
+    /**
+     * Reads the persisted transcripts for one guidance session (G-11).
+     *
+     * @param sessionId the session identifier to filter by; must not be null
+     *        or blank
+     * @return the matching transcripts in file order (possibly empty)
+     * @throws IOException on read failure
+     * @throws PersistenceFormatException on a malformed history file
+     */
+    public ConversationTranscript[] readTranscriptsForSession(String sessionId)
+            throws IOException, PersistenceFormatException {
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new IllegalArgumentException("sessionId must not be blank.");
+        }
+        ConversationTranscript[] all = readAllTranscripts();
+        int matches = 0;
+        for (ConversationTranscript transcript : all) {
+            if (transcript.getSessionId().equals(sessionId)) {
+                matches++;
+            }
+        }
+        ConversationTranscript[] matching = new ConversationTranscript[matches];
+        int index = 0;
+        for (ConversationTranscript transcript : all) {
+            if (transcript.getSessionId().equals(sessionId)) {
+                matching[index++] = transcript;
+            }
+        }
+        return matching;
+    }
+
+    /**
+     * @return the number of persisted transcripts, or 0 when the history
+     *         file is missing or header-only
+     * @throws IOException on read failure
+     * @throws PersistenceFormatException on a malformed history file
+     */
+    public int countTranscripts() throws IOException, PersistenceFormatException {
+        return readAllTranscripts().length;
+    }
+
+    /** One persisted conversation transcript (immutable value record, G-11). */
+    public static final class ConversationTranscript {
+        private final String recordedAt;
+        private final String sessionId;
+        private final String userQuery;
+        private final String assistantReply;
+
+        ConversationTranscript(String recordedAt, String sessionId,
+                String userQuery, String assistantReply) {
+            this.recordedAt = recordedAt;
+            this.sessionId = sessionId;
+            this.userQuery = userQuery;
+            this.assistantReply = assistantReply;
+        }
+
+        /** @return the persisted timestamp (ISO-8601 string) */
+        public String getRecordedAt() {
+            return recordedAt;
+        }
+
+        /** @return the guidance session identifier */
+        public String getSessionId() {
+            return sessionId;
+        }
+
+        /** @return the user query */
+        public String getUserQuery() {
+            return userQuery;
+        }
+
+        /** @return the assistant reply */
+        public String getAssistantReply() {
+            return assistantReply;
+        }
+    }
+
     private static void atomicReplace(Path targetPath, String[] lines) throws IOException {
         Path parent = targetPath.getParent();
         Path temp = parent != null

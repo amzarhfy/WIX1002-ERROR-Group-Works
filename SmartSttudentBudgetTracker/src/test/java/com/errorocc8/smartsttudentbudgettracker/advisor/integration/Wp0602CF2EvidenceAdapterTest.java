@@ -1,4 +1,5 @@
 package com.errorocc8.smartsttudentbudgettracker.advisor.integration;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -550,6 +551,12 @@ class Wp0602CF2EvidenceAdapterTest {
 
     @Test
     void liveWireBudgetEvidenceThroughRealF2Stack() {
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         BudgetPlannerService service = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         DefaultF2ReadAdapter realAdapter = new DefaultF2ReadAdapter(service);
@@ -592,6 +599,12 @@ class Wp0602CF2EvidenceAdapterTest {
 
     @Test
     void liveWireAbsentBudgetIsMissingNotZero() {
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         BudgetPlannerService service = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         DefaultF2ReadAdapter realAdapter = new DefaultF2ReadAdapter(service);

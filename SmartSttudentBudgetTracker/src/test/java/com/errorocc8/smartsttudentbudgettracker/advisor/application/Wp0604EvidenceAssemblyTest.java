@@ -258,13 +258,17 @@ class Wp0604EvidenceAssemblyTest {
                 .assemble(new DataPeriod(NOVEMBER, DECEMBER), month -> "F2PRD-"
                         + month);
         assertTrue(outcome.isSuccess());
-        // WP-02 invariant: INSUFFICIENT MNRI carries 0 observations; the
-        // aggregated count (2+3=5) lives in the reason text
+        // WP-02 invariant: INSUFFICIENT MNRI carries 0 observations
         assertEquals(0, outcome.input().getMnri().getObservationCount());
+        // WP08 pre-finalisation: MNRI fails safe — F1 provides no
+        // authoritative recurrence indicator, so no month counts as a
+        // recurring-income observation regardless of transaction evidence.
         assertTrue(outcome.input().getMnri().getExclusionsApplied()
-                .contains("5 income transaction(s)"));
+                .contains("requires authoritative recurrence evidence"),
+                outcome.input().getMnri().getExclusionsApplied());
         assertTrue(outcome.input().getMnri().getExclusionsApplied()
-                .contains("2 month(s)"));
+                .contains("not recurrence evidence"),
+                outcome.input().getMnri().getExclusionsApplied());
     }
 
     // ============ B04: provenance ============
@@ -382,6 +386,217 @@ class Wp0604EvidenceAssemblyTest {
                 new SupplementalEvidence(null, null, new String[0], 3, 3).ameState());
         assertEquals(SupplementalEvidence.AmEligibilityState.NO_ELIGIBLE_MONTHS,
                 new SupplementalEvidence(null, null, new String[0], 0, 0).ameState());
+    }
+
+    // ============ WP08 pre-finalisation: AME completeness evidence ============
+
+    /**
+     * AME fails safe in every scenario because F1 provides no authoritative
+     * completeness mechanism. The test matrix pins that transaction
+     * existence, an AVAILABLE summary, or a non-empty transaction array
+     * alone can never make AME eligible.
+     */
+    @Test
+    void ameFailsSafeWithoutExplicitCompletenessEvidence() {
+        // (a) complete-looking month: AVAILABLE summary + non-empty
+        // transaction array — transaction existence is NOT completeness
+        CountingRetriever f1 = new CountingRetriever();
+        CountingRetriever f2 = new CountingRetriever();
+        f1.resultByMonth.put(DECEMBER, new EvidenceResult(new EvidenceItem[] {
+                summary(DECEMBER, "900.00", "300.00", 4, SourceAvailability.AVAILABLE),
+                transaction("TXN-1", "EXPENSE"),
+                transaction("TXN-2", "INCOME") }, new RetrievalIssue[0]));
+        f1.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome availableSummary =
+                new EvidenceAssembler(f1, f2)
+                        .assemble(SINGLE_MONTH, month -> "F2PRD-1");
+        assertTrue(availableSummary.isSuccess(),
+                () -> availableSummary.failureReason());
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                availableSummary.input().getAverageMonthlyExpensesStatus(),
+                "an AVAILABLE summary with transactions is NOT completeness");
+        assertNull(availableSummary.input().getAverageMonthlyExpenses());
+        assertEquals(0, availableSummary.supplemental().eligibleMonthsEstablished());
+
+        // (b) partial month: transactions exist, summary INSUFFICIENT
+        CountingRetriever partial = new CountingRetriever();
+        partial.resultByMonth.put(DECEMBER, new EvidenceResult(new EvidenceItem[] {
+                summary(DECEMBER, null, null, 0, SourceAvailability.INSUFFICIENT),
+                transaction("TXN-P1", "EXPENSE", DECEMBER) },
+                new RetrievalIssue[0]));
+        partial.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome partialOutcome =
+                new EvidenceAssembler(partial, new CountingRetriever())
+                        .assemble(SINGLE_MONTH, month -> "F2PRD-1");
+        assertTrue(partialOutcome.isSuccess(),
+                () -> partialOutcome.failedStage() + ": "
+                        + partialOutcome.failureReason());
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                partialOutcome.input().getAverageMonthlyExpensesStatus());
+        assertNull(partialOutcome.input().getAverageMonthlyExpenses());
+
+        // (c) month before the opening-balance boundary: summary MISSING
+        // with the explicit boundary reason
+        CountingRetriever preOpening = new CountingRetriever();
+        preOpening.resultByMonth.put(DECEMBER, new EvidenceResult(
+                new EvidenceItem[] {
+                        new EvidenceItem(EvidenceFamily.F1_PERIOD_SUMMARY,
+                                SourceAvailability.MISSING,
+                                new EvidenceProvenance("F1", null, null, null,
+                                        EvidenceProvenance.LIFECYCLE_CURRENT),
+                                DECEMBER,
+                                new EvidencePayload.NoPayload("All 2 transactions"
+                                        + " in period " + DECEMBER
+                                        + " precede F1's opening-balance start"
+                                        + " date")),
+                        transaction("TXN-OLD", "EXPENSE", DECEMBER) },
+                new RetrievalIssue[0]));
+        preOpening.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome preOpeningOutcome =
+                new EvidenceAssembler(preOpening, new CountingRetriever())
+                        .assemble(SINGLE_MONTH, month -> "F2PRD-1");
+        assertTrue(preOpeningOutcome.isSuccess());
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                preOpeningOutcome.input().getAverageMonthlyExpensesStatus());
+        assertNull(preOpeningOutcome.input().getAverageMonthlyExpenses());
+
+        // (d) missing/unavailable F1 evidence: no summary item at all
+        CountingRetriever noEvidence = new CountingRetriever();
+        noEvidence.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome noEvidenceOutcome =
+                new EvidenceAssembler(noEvidence, new CountingRetriever())
+                        .assemble(SINGLE_MONTH, month -> "F2PRD-1");
+        assertTrue(noEvidenceOutcome.isSuccess());
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                noEvidenceOutcome.input().getAverageMonthlyExpensesStatus());
+        assertNull(noEvidenceOutcome.input().getAverageMonthlyExpenses());
+
+        // (e) empty month: F1's own contract makes even a zero-expense month
+        // ineligible without an explicit completeness mechanism. Identity
+        // provenance comes from a debt account (no transactions exist).
+        CountingRetriever emptyMonth = new CountingRetriever();
+        emptyMonth.resultByMonth.put(DECEMBER, new EvidenceResult(new EvidenceItem[] {
+                summary(DECEMBER, "0.00", "0.00", 0, SourceAvailability.AVAILABLE),
+                debtAccount("DEBT-1", "OPEN", BigDecimal.TEN,
+                        SourceAvailability.AVAILABLE) },
+                new RetrievalIssue[0]));
+        emptyMonth.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome emptyOutcome =
+                new EvidenceAssembler(emptyMonth, new CountingRetriever())
+                        .assemble(SINGLE_MONTH, month -> "F2PRD-1");
+        assertTrue(emptyOutcome.isSuccess());
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                emptyOutcome.input().getAverageMonthlyExpensesStatus(),
+                "a zero-expense month is not a proven complete RM0 month");
+        assertNull(emptyOutcome.input().getAverageMonthlyExpenses());
+    }
+
+    /**
+     * The D-7 mapper contract stays fail-safe even when a caller claims
+     * completeness: 1–2 claimed months remain provisional (INSUFFICIENT),
+     * and the reason records the missing upstream dependency.
+     */
+    @Test
+    void ameEligibilityRequiresThreeEstablishedMonths() {
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                AssessmentStatusMapper.averageMonthlyExpensesEligibility(
+                        true, 2).status());
+        assertEquals(AvailabilityStatus.AVAILABLE,
+                AssessmentStatusMapper.averageMonthlyExpensesEligibility(
+                        true, 3).status());
+        // false completeness flag always fails closed, regardless of count
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                AssessmentStatusMapper.averageMonthlyExpensesEligibility(
+                        false, 3).status());
+        assertTrue(AssessmentStatusMapper.averageMonthlyExpensesEligibility(
+                        false, 0).reason()
+                .contains("F1 provides no completeness mechanism"),
+                "the reason records the missing upstream dependency");
+    }
+
+    // ============ WP08 pre-finalisation: MNRI recurrence evidence ============
+
+    /**
+     * MNRI fails safe in every scenario because F1 provides no
+     * authoritative recurrence indicator. The test matrix pins that
+     * STANDARD INCOME alone — even three months of it — can never make
+     * MNRI eligible, and that refunds/savings interest and expense-only
+     * months are excluded.
+     */
+    @Test
+    void mnriFailsSafeWithoutAuthoritativeRecurrenceEvidence() {
+        // (a) three months of STANDARD INCOME transactions: WITHOUT an
+        // authoritative recurrence indicator this can never be MNRI-eligible
+        CountingRetriever f1 = new CountingRetriever();
+        YearMonth JAN27 = YearMonth.of(2027, 1);
+        f1.resultByMonth.put(NOVEMBER, new EvidenceResult(new EvidenceItem[] {
+                summary(NOVEMBER, "1200.00", "300.00", 2, SourceAvailability.AVAILABLE),
+                transaction("TXN-1", "INCOME", NOVEMBER),
+                transaction("TXN-2", "EXPENSE", NOVEMBER) }, new RetrievalIssue[0]));
+        f1.resultByMonth.put(DECEMBER, new EvidenceResult(new EvidenceItem[] {
+                summary(DECEMBER, "1200.00", "300.00", 2, SourceAvailability.AVAILABLE),
+                transaction("TXN-3", "INCOME", DECEMBER),
+                transaction("TXN-4", "EXPENSE", DECEMBER) }, new RetrievalIssue[0]));
+        f1.resultByMonth.put(JAN27, new EvidenceResult(
+                new EvidenceItem[] {
+                        summary(JAN27, "1200.00", "300.00", 2,
+                                SourceAvailability.AVAILABLE),
+                        transaction("TXN-5", "INCOME", JAN27),
+                        transaction("TXN-6", "EXPENSE", JAN27) },
+                new RetrievalIssue[0]));
+        f1.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome outcome =
+                new EvidenceAssembler(f1, new CountingRetriever())
+                        .assemble(new DataPeriod(NOVEMBER, JAN27),
+                                month -> "F2PRD-" + month);
+        assertTrue(outcome.isSuccess(), () -> outcome.failureReason());
+        assertEquals(AvailabilityStatus.INSUFFICIENT,
+                outcome.input().getMnri().getEligibility(),
+                "STANDARD INCOME is not recurrence evidence — MNRI fails"
+                        + " safe even with three months of it");
+        assertNull(outcome.input().getMnri().getMonthlyAmount());
+        assertEquals(0, outcome.input().getMnri().getObservationCount());
+        assertTrue(outcome.input().getMnri().getExclusionsApplied()
+                .contains("not recurrence evidence"),
+                outcome.input().getMnri().getExclusionsApplied());
+        assertTrue(outcome.input().getMnri().getExclusionsApplied()
+                .contains("F1 dependency"),
+                outcome.input().getMnri().getExclusionsApplied());
+    }
+
+    /**
+     * Mapper-level: the MNRI invariant (0 observations on INSUFFICIENT,
+     * 3–6 on AVAILABLE) is pinned by MnriResultTest; here the reason text
+     * records the exact F1 dependency for the owner follow-up.
+     */
+    @Test
+    void mnriInsufficientReasonRecordsExactF1Dependency() {
+        CountingRetriever f1 = new CountingRetriever();
+        f1.result = new EvidenceResult(
+                new EvidenceItem[] { savings(BigDecimal.TEN) },
+                new RetrievalIssue[0]);
+        EvidenceAssembler.AssemblyOutcome outcome =
+                new EvidenceAssembler(f1, new CountingRetriever())
+                        .assemble(SINGLE_MONTH, month -> "F2PRD-1");
+        assertTrue(outcome.isSuccess(), () -> outcome.failureReason());
+        String reason = outcome.input().getMnri().getExclusionsApplied();
+        assertTrue(reason.contains("recurring-income classification"),
+                "the exact F1 dependency is named: " + reason);
+        assertTrue(reason.contains("one-off income, refunds and savings"
+                        + " interest excluded"),
+                "the approved exclusions are disclosed: " + reason);
     }
 
     // ============ B06: D-1 frequency ============
@@ -845,11 +1060,23 @@ class Wp0604EvidenceAssemblyTest {
     }
 
     private static EvidenceItem transaction(String id, String type) {
+        return transaction(id, type, DECEMBER);
+    }
+
+    /** A transaction item stamped with its own month (month-scoped family). */
+    private static EvidenceItem transaction(String id, String type,
+            YearMonth month) {
         return new EvidenceItem(EvidenceFamily.F1_TRANSACTIONS, SourceAvailability.AVAILABLE,
                 new EvidenceProvenance("F1", "Transaction", id, null,
-                        EvidenceProvenance.LIFECYCLE_CURRENT), DECEMBER,
+                        EvidenceProvenance.LIFECYCLE_CURRENT), month,
                 new EvidencePayload.F1TransactionPayload(id,
                         LocalDate.now(), "desc", BigDecimal.TEN, type,
                         "STANDARD", "STD-INCOME-OTHER", null));
+    }
+
+    /** Savings item usable in both scoped and non-scoped retrievals. */
+    private static EvidenceItem savingsAnyMonth(BigDecimal amount,
+            YearMonth month) {
+        return savings(amount);
     }
 }

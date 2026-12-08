@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.PersistenceFormatException;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.TxtRecordCodec;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.IdCounterManager;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.AssessmentSnapshot;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.PersistedAssessmentRecord;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.Wp04Fixtures;
@@ -49,6 +50,12 @@ class Wp04DurabilityHardeningTest {
                     dir.resolve("id_counters.txt"), dir.resolve("id_counters.txt.lock"));
             ids.register("F3_ASSESSMENT", "F3ASM", 6);
             ids.register("F3_SNAPSHOT", "F3SNP", 6);
+            try {
+                InstallationState.write(dir.resolve("id_counters.txt"),
+                        InstallationState.Status.CONFIRMED_NEW);
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
             coordinator = new AssessmentTransactionCoordinator(history, snapshots,
                     journal, ids);
         }

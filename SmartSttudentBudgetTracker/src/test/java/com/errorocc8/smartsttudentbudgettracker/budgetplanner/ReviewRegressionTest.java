@@ -55,11 +55,30 @@ class ReviewRegressionTest {
         }
     }
 
+    /** Establishes a confirmed-new installation for allocation tests (C1). */
+    /** Non-throwing variant for tests that cannot declare checked exceptions. */
+    private void establishConfirmedNewUnchecked(java.nio.file.Path counterFile) {
+        try {
+            establishConfirmedNew(counterFile);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void establishConfirmedNew(java.nio.file.Path counterFile)
+            throws Exception {
+        com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.SharedCounterMigrator
+                .migrate(counterFile,
+                        counterFile.resolveSibling("nonexistent-legacy.txt"),
+                        fullCoverageTargets(evidenceDir()), true);
+    }
+
     // ==================== concurrent ID allocation ====================
 
     @Test
     void concurrentSameJvmThreads_neverDuplicateIds() throws Exception {
         Path counterFile = tempDir.resolve("id_counters.txt");
+        establishConfirmedNew(counterFile);
         IdCounterRepository repo = new IdCounterRepository(counterFile);
 
         int threads = 8;
@@ -105,6 +124,7 @@ class ReviewRegressionTest {
     @Test
     void concurrentInstances_noDuplicateIds() throws Exception {
         Path counterFile = tempDir.resolve("id_counters.txt");
+        establishConfirmedNew(counterFile);
         IdCounterRepository a = new IdCounterRepository(counterFile);
         IdCounterRepository b = new IdCounterRepository(counterFile);
 
@@ -112,8 +132,8 @@ class ReviewRegressionTest {
         String[] ids = new String[100];
         int[] idCount = new int[1];
         CountDownLatch start = new CountDownLatch(1);
-        pool.submit(() -> { await(start); for (int i = 0; i < 50; i++) record(ids, idCount, a.nextId("c", "X")); });
-        pool.submit(() -> { await(start); for (int i = 0; i < 50; i++) record(ids, idCount, b.nextId("c", "X")); });
+        pool.submit(() -> { await(start); for (int i = 0; i < 50; i++) record(ids, idCount, a.nextId("category_counter", "F2CAT")); });
+        pool.submit(() -> { await(start); for (int i = 0; i < 50; i++) record(ids, idCount, b.nextId("category_counter", "F2CAT")); });
         start.countDown();
         pool.shutdown();
         assertTrue(pool.awaitTermination(60, TimeUnit.SECONDS));
@@ -142,6 +162,7 @@ class ReviewRegressionTest {
     @Test
     void failedAllocation_preservesExistingCounterFile() throws Exception {
         Path counterFile = tempDir.resolve("id_counters.txt");
+        establishConfirmedNew(counterFile);
         IdCounterRepository repo = new IdCounterRepository(counterFile);
         assertEquals("F2CAT-000001", repo.nextId("category_counter", "F2CAT"));
         String before = Files.readString(counterFile, StandardCharsets.UTF_8);
@@ -176,7 +197,9 @@ class ReviewRegressionTest {
                 + "category_counter|7|2026-12-01 08:00:00\nBROKEN ROW\n";
         Files.write(counterFile, corrupted.getBytes(StandardCharsets.UTF_8));
         IdCounterRepository repo = new IdCounterRepository(counterFile);
-        assertThrows(IdCounterUnavailableException.class,
+        // The legacy-format file is not the shared schema (C4-WP02 Ruling 2):
+        // ordinary allocation fails closed on it; the file is preserved.
+        assertThrows(IllegalStateException.class,
                 () -> repo.nextId("category_counter", "F2CAT"));
         assertEquals(corrupted, Files.readString(counterFile, StandardCharsets.UTF_8),
                 "existing counter file preserved on failed load");
@@ -186,6 +209,7 @@ class ReviewRegressionTest {
 
     @Test
     void revertBudgetRevision_genuinelyRestoresAmount() {
+        establishConfirmedNewUnchecked(tempDir.resolve("id_counters.txt"));
         BudgetPlannerService s = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         BudgetCategory parent = s.createParentCategory("L");
@@ -226,6 +250,7 @@ class ReviewRegressionTest {
 
     @Test
     void revertAllocationRevision_genuinelyRestoresRate() {
+        establishConfirmedNewUnchecked(tempDir.resolve("id_counters.txt"));
         BudgetPlannerService s = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         BudgetCategory parent = s.createParentCategory("L");
@@ -256,6 +281,7 @@ class ReviewRegressionTest {
 
     @Test
     void revertCreateRevision_deactivatesCategory() {
+        establishConfirmedNewUnchecked(tempDir.resolve("id_counters.txt"));
         BudgetPlannerService s = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         BudgetCategory parent = s.createParentCategory("L");
@@ -279,6 +305,7 @@ class ReviewRegressionTest {
 
     @Test
     void revertUnsupportedEntityTypeExplicitlyRejected() {
+        establishConfirmedNewUnchecked(tempDir.resolve("id_counters.txt"));
         BudgetPlannerService s = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         BudgetPeriod p = s.createPeriod("2026-03");
@@ -318,5 +345,36 @@ class ReviewRegressionTest {
                 }
             }
         }
+    }
+    private Path evidenceDir() {
+        return tempDir.resolve("evidence");
+    }
+
+    /**
+     * F1 (final acceptance): builds explicit unused-evidence scan targets for
+     * ALL 12 registered sequences — one header-only entity file per counter
+     * in the given directory (scan over an existing file with no matching IDs
+     * proves the sequence unused).
+     */
+    private static final String LINE_SEP = "\n";
+    public static String[] fullCoverageTargets(Path evidenceDir) throws java.io.IOException {
+        String[][] specs = {
+            {"F1_TRANSACTION", "TXN"}, {"F1_INCOME_CATEGORY", "INC-CAT"},
+            {"F1_EXPENSE_CATEGORY", "EXP-CAT"}, {"F2_CATEGORY", "F2CAT"},
+            {"F2_PERIOD", "F2PRD"}, {"F2_BUDGET", "F2BUD"},
+            {"F2_ALLOCATION", "F2ALC"}, {"F2_MAPPING", "F2MAP"},
+            {"F2_ALERT", "F2ALR"}, {"F2_REVISION", "F2REV"},
+            {"F3_ASSESSMENT", "F3ASM"}, {"F3_SNAPSHOT", "F3SNP"}
+        };
+        Files.createDirectories(evidenceDir);
+        String[] targets = new String[specs.length];
+        for (int i = 0; i < specs.length; i++) {
+            Path evidenceFile = evidenceDir.resolve(specs[i][0].toLowerCase()
+                    .replace('_', '-') + "-evidence.txt");
+            Files.writeString(evidenceFile, "#EVIDENCE|" + specs[i][0]
+                    + "|schemaVersion=1" + LINE_SEP, StandardCharsets.UTF_8);
+            targets[i] = specs[i][0] + "|" + specs[i][1] + "|" + evidenceFile;
+        }
+        return targets;
     }
 }

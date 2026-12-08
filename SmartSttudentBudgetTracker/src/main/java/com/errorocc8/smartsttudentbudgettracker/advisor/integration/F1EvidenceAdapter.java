@@ -118,6 +118,83 @@ public final class F1EvidenceAdapter implements Feature3EvidenceRetriever {
         this.subscriptions = subscriptions;
     }
 
+    /**
+     * C-6: supported readiness accessor for downstream consumers. Reports
+     * the lifecycle state of the wired mandatory F1 services without
+     * touching evidence: READY (all mandatory services loaded/initialised),
+     * UNAVAILABLE (a mandatory service is absent or not ready — never to be
+     * interpreted as zero-valued financial evidence), or INVALID (a ready
+     * guard fired during the probe: the service is initialised but its
+     * integrity rejected the read).
+     */
+    public enum F1Readiness { READY, UNAVAILABLE, INVALID }
+
+    /**
+     * Probes the wired mandatory F1 services (transactions, summary,
+     * account book; adjustments when wired as a mandatory supporting
+     * dependency). Read-only: no evidence is retrieved, no state mutated.
+     *
+     * @return READY only when every wired mandatory service accepts reads;
+     *         never throws for unready services (UNAVAILABLE) — callers must
+     *         not treat UNAVAILABLE as zero-valued financial evidence
+     */
+    public F1Readiness readiness() {
+        // C-6 1.2: ALL mandatory services are probed — TransactionService,
+        // FinancialSummaryService (mandatory monthly summary evidence) and
+        // AccountBookService. Optional FinancialAdjustmentService is NOT
+        // probed: its absence does not invalidate global readiness.
+        boolean anyWired = false;
+        java.util.function.Supplier<Boolean>[] probes =
+                new java.util.function.Supplier[] {
+                        transactions != null
+                                ? () -> probe(transactions::getAll) : null,
+                        summaryService != null
+                                ? () -> probe(() -> summaryService.calculate(
+                                        java.time.YearMonth.now(), EMPTY_TRANSACTIONS))
+                                : null,
+                        accountBook != null
+                                ? () -> probe(accountBook::getOpeningBalance) : null
+                };
+        for (java.util.function.Supplier<Boolean> probeCall : probes) {
+            if (probeCall == null) {
+                continue;
+            }
+            anyWired = true;
+            try {
+                if (!probeCall.get()) {
+                    return F1Readiness.INVALID;
+                }
+            } catch (com.errorocc8.smartsttudentbudgettracker.advisor.exception
+                    .StateIntegrityException integrity) {
+                // C-6 1.1: the SPECIFIC handler must precede its superclass —
+                // StateIntegrityException extends IllegalStateException, so
+                // integrity failures classify as INVALID, never UNAVAILABLE.
+                return F1Readiness.INVALID;
+            } catch (IllegalStateException notReady) {
+                return F1Readiness.UNAVAILABLE;
+            }
+        }
+        return anyWired ? F1Readiness.READY : F1Readiness.UNAVAILABLE;
+    }
+
+    /** Empty transaction array for the read-only summary probe. */
+    private static final com.errorocc8.smartsttudentbudgettracker.model
+            .Transaction[] EMPTY_TRANSACTIONS =
+            new com.errorocc8.smartsttudentbudgettracker.model.Transaction[0];
+
+    /**
+     * Runs one read probe DIRECTLY (not through {@link #guardReady}), so the
+     * original exception type survives: an ordinary not-ready
+     * {@link IllegalStateException} from the service's readiness guard stays
+     * UNAVAILABLE-classified, while a genuine {@code StateIntegrityException}
+     * (raised by F1 integrity machinery, or by guardReady inside service
+     * reads) classifies as INVALID.
+     */
+    private boolean probe(java.util.function.Supplier<?> read) {
+        read.get();
+        return true;
+    }
+
     @Override
     public EvidenceResult retrieve(EvidenceRequest request) {
         if (request == null) {

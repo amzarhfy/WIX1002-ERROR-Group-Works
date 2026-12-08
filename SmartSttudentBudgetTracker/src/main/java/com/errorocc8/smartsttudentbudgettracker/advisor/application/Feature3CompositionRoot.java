@@ -1,5 +1,6 @@
 package com.errorocc8.smartsttudentbudgettracker.advisor.application;
 
+import com.errorocc8.smartsttudentbudgettracker.advisor.ai.AdvisoryGuidanceService;
 import com.errorocc8.smartsttudentbudgettracker.advisor.integration.F1EvidenceAdapter;
 import com.errorocc8.smartsttudentbudgettracker.advisor.integration.F2EvidenceAdapter;
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.integration.F2ReadAdapter;
@@ -28,10 +29,14 @@ import com.errorocc8.smartsttudentbudgettracker.service.TransactionService;
  * {@code id_counters.txt} operations.</p>
  *
  * <p>D-3 Option B binding: no scoring, no {@code FinancialAssessmentResult},
- * no coordinator invocation, no snapshot capture, no persistence, no AI.
- * No readiness probing: F1 readiness is guaranteed contractually by the
+ * no coordinator invocation, no snapshot capture, no persistence. No
+ * readiness probing: F1 readiness is guaranteed contractually by the
  * project bootstrap (P1) and defended at request time by the adapter's
- * {@code StateIntegrityException} conversion (decision 7).</p>
+ * {@code StateIntegrityException} conversion (decision 7). Note (G-07
+ * correction): the composed {@link AdvisoryFacade} constructs a default
+ * {@code AdvisoryGuidanceService} (WP09 AI guidance wiring) — AI guidance
+ * reaches the caller through the facade's own methods; this root performs no
+ * AI wiring of its own.</p>
  *
  * <p>Stateless by design: no fields, no static mutable state, no singleton
  * access, no direct persistence access. Constructor injection only; WP05
@@ -93,6 +98,80 @@ public final class Feature3CompositionRoot {
      */
     public AdvisoryFacade createFacade(F1AdapterServices f1Services,
             F2ReadAdapter f2Adapter) {
+        EvidenceAssembler assembler = buildEvidenceAssembler(f1Services, f2Adapter);
+        // (4) facade over the assembler — the approved presentation boundary
+        return new AdvisoryFacade(assembler);
+    }
+
+    /**
+     * Package-private lifecycle composition seam (WP08-02-CORRECTION-02, O-3):
+     * constructs the identical approved F1 → F2 → EvidenceAssembler chain and
+     * wires the lifecycle-gated assessment publication port into
+     * {@link AdvisoryFacade} without adding fields or altering the single
+     * public {@link #createFacade(F1AdapterServices, F2ReadAdapter)} contract.
+     */
+    AdvisoryFacade createFacade(
+            F1AdapterServices f1Services,
+            F2ReadAdapter f2Adapter,
+            AdvisoryFacade.AssessmentPublicationPort publicationPort) {
+        if (publicationPort == null) {
+            throw new IllegalArgumentException(
+                    "publicationPort is required (F3 composition root, O-3).");
+        }
+        EvidenceAssembler assembler = buildEvidenceAssembler(f1Services, f2Adapter);
+        return new AdvisoryFacade(assembler, new AdvisoryGuidanceService(), publicationPort);
+    }
+
+    /**
+     * WP08-05 corrective F-02: composition seam wiring the CR01-11 trigger
+     * hook into the facade. The hook receives the evaluation's persisted
+     * InsightRecord[] plus the assessment period and delegates to
+     * {@code ActionPlanTriggerIntegration.evaluateTriggers}. Automatic
+     * Draft generation remains DISABLED for every category while R-01
+     * mappings are unapproved (the evaluator returns skip reasons; no
+     * Draft is created).
+     */
+    AdvisoryFacade createFacade(
+            F1AdapterServices f1Services,
+            F2ReadAdapter f2Adapter,
+            AdvisoryFacade.AssessmentPublicationPort publicationPort,
+            com.errorocc8.smartsttudentbudgettracker.advisor.action.ActionPlanTriggerIntegration
+                    triggerIntegration) {
+        EvidenceAssembler assembler = buildEvidenceAssembler(f1Services, f2Adapter);
+        java.util.function.BiFunction<com.errorocc8.smartsttudentbudgettracker
+                .advisor.insight.InsightRecord[],
+                com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.DataPeriod,
+                String[]> hook = null;
+        if (triggerIntegration != null) {
+            hook = (generated, period) -> {
+                try {
+                    return triggerIntegration.evaluateTriggers(generated,
+                            period.getStartPeriod().toString());
+                } catch (java.io.IOException | com.errorocc8.smartsttudentbudgettracker
+                        .advisor.storage.codec.PersistenceFormatException e) {
+                    throw new IllegalStateException(
+                            "Action plan trigger persistence failed: "
+                            + e.getMessage(), e);
+                }
+            };
+        }
+        // A null publication port is legal for composition paths whose
+        // publishAssessment must fail closed (O-3: the gate lives in
+        // AdvisoryFacade.publishAssessment / the persistence service, not in
+        // composition). Custom test factories rely on this.
+        if (publicationPort == null) {
+            return triggerIntegration == null
+                    ? new AdvisoryFacade(assembler, new AdvisoryGuidanceService())
+                    : new AdvisoryFacade(assembler, new AdvisoryGuidanceService(),
+                            hook);
+        }
+        return new AdvisoryFacade(assembler, new AdvisoryGuidanceService(),
+                publicationPort, hook);
+    }
+
+    private static EvidenceAssembler buildEvidenceAssembler(
+            F1AdapterServices f1Services,
+            F2ReadAdapter f2Adapter) {
         if (f1Services == null) {
             throw new IllegalArgumentException(
                     "f1Services is required (F3 composition root, D-4).");
@@ -117,9 +196,6 @@ public final class Feature3CompositionRoot {
         F2EvidenceAdapter f2EvidenceAdapter =
                 new F2EvidenceAdapter(f2Adapter);
         // (3) assembler over both adapters
-        EvidenceAssembler assembler =
-                new EvidenceAssembler(f1Adapter, f2EvidenceAdapter);
-        // (4) facade over the assembler — the approved presentation boundary
-        return new AdvisoryFacade(assembler);
+        return new EvidenceAssembler(f1Adapter, f2EvidenceAdapter);
     }
 }

@@ -1,4 +1,5 @@
 package com.errorocc8.smartsttudentbudgettracker.advisor.application;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -281,12 +282,25 @@ class Wp0703CompositionVerificationTest {
     }
 
     /** Real F2 constructor chain with a test-local isolated counter file. */
+    /** A confirmed-new shared counter repository over the temp dir (C1). */
+    private IdCounterRepository establishedRepo() {
+        java.nio.file.Path counterFile = tempDir.resolve("id_counters.txt");
+        try {
+            InstallationState.write(counterFile,
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return new IdCounterRepository(counterFile);
+    }
+
+
     private F2Chain f2Chain() {
         // TEST-LOCAL counter isolation: dedicated file under @TempDir — the
         // shared data/id_counters.txt is never touched (C-4 untouched).
         RecordingF1ReadStub f1Stub = new RecordingF1ReadStub();
         BudgetPlannerService service = new BudgetPlannerService(
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")),
+                establishedRepo(),
                 f1Stub);
         DefaultF2ReadAdapter adapter = new DefaultF2ReadAdapter(service);
         BudgetPeriod period = service.createPeriod(MONTH.toString());

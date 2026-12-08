@@ -100,10 +100,19 @@ public final class EvidenceAssembler {
      */
     public record AssemblyOutcome(AssessmentInput input,
             SupplementalEvidence supplemental, String failedStage,
-            String failureReason) {
+            String failureReason,
+            java.math.BigDecimal[] monthlyNetCashFlow,
+            java.time.YearMonth[] monthlyNetCashFlowPeriods) {
 
         public boolean isSuccess() {
             return input != null;
+        }
+
+        /** Backward-compatible 4-field constructor (null NCF arrays). */
+        public AssemblyOutcome(AssessmentInput input,
+                SupplementalEvidence supplemental, String failedStage,
+                String failureReason) {
+            this(input, supplemental, failedStage, failureReason, null, null);
         }
     }
 
@@ -152,9 +161,29 @@ public final class EvidenceAssembler {
                 month = month.plusMonths(1);
             }
         }
+        // WS-A3 (WP08 full-lifecycle): BUDGET_UTILISATION is month-scoped
+        // evidence for BOF's category-month aggregation — retrieve it per
+        // month over the assessment period (each with its own F2
+        // budget-period id from the caller's month-key discipline), while
+        // the non-utilisation F2 families (AGGREGATE_BUR etc.) stay on the
+        // approved single-period request (design requirement E). Plain
+        // arrays; no Collections.
+        EvidenceFamily[] f2PeriodFamilies = nonScoped(f2Families);
+        EvidenceFamily[] f2Utilisation = monthScoped(f2Families);
         EvidenceResult f2Result = retrieve(f2,
-                request(f2Families, singleMonth(period.getStartPeriod()),
+                request(f2PeriodFamilies.length > 0 ? f2PeriodFamilies : f2Families,
+                        singleMonth(period.getStartPeriod()),
                         f2BudgetPeriodIds.apply(period.getStartPeriod())));
+        EvidenceResult[] f2PerMonth = new EvidenceResult[monthCount];
+        if (f2Utilisation.length > 0) {
+            YearMonth f2Month = period.getStartPeriod();
+            for (int i = 0; i < monthCount; i++) {
+                f2PerMonth[i] = retrieve(f2,
+                        request(f2Utilisation, singleMonth(f2Month),
+                                f2BudgetPeriodIds.apply(f2Month)));
+                f2Month = f2Month.plusMonths(1);
+            }
+        }
 
         // Stage 4 (B07): family/owner/period-alignment validation — each
         // result is validated against the families its own request carried
@@ -175,14 +204,27 @@ public final class EvidenceAssembler {
             }
             month = month.plusMonths(1);
         }
-        violation = validateRetrieval(f2Result, f2Families, "F2",
+        violation = validateRetrieval(f2Result, f2PeriodFamilies.length > 0
+                ? f2PeriodFamilies : f2Families, "F2",
                 singleMonth(period.getStartPeriod()), false);
         if (violation != null) {
             return new AssemblyOutcome(null, null, "retrieval-validation", violation);
         }
+        month = period.getStartPeriod();
+        for (int i = 0; i < monthCount; i++) {
+            if (f2PerMonth[i] != null) {
+                violation = validateRetrieval(f2PerMonth[i], f2Utilisation, "F2",
+                        singleMonth(month), true);
+                if (violation != null) {
+                    return new AssemblyOutcome(null, null, "retrieval-validation",
+                            violation);
+                }
+            }
+            month = month.plusMonths(1);
+        }
 
         // Stage 5 (B01): mapping through the authorised mapper + build
-        return mapAndBuild(period, f1NonScoped, f1PerMonth, f2Result);
+        return mapAndBuild(period, f1NonScoped, f1PerMonth, f2Result, f2PerMonth);
     }
 
     // ==================== retrieval helpers ====================
@@ -350,7 +392,7 @@ public final class EvidenceAssembler {
 
     private AssemblyOutcome mapAndBuild(DataPeriod period,
             EvidenceResult f1NonScoped, EvidenceResult[] f1PerMonth,
-            EvidenceResult f2Result) {
+            EvidenceResult f2Result, EvidenceResult[] f2PerMonth) {
         AssessmentInput.Builder builder = new AssessmentInput.Builder();
         // B04: dynamic-growth source collection (plain arrays + arraycopy)
         SourceBuffer buffer = new SourceBuffer(new SourceReference[16], 0);
@@ -418,8 +460,18 @@ public final class EvidenceAssembler {
         if (commitments.length == 0) {
             builder.monthlyDebtCommitments(null, AvailabilityStatus.MISSING);
         } else {
-            // authorised mapper rule: unverified frequency => INSUFFICIENT,
-            // no monthly amount inferred
+            // WS-C2 (WP08): the accepted D-1 contract deliberately carries
+            // no factual commitment payload while F1 lacks an authoritative
+            // frequency vocabulary (pinned by the WP09-03R1 contract test).
+            // The authorised mapper rule stands: unverified frequency =>
+            // INSUFFICIENT, no monthly amount inferred. The proposed
+            // canonical vocabulary for owner approval (spec basis: F1 spec
+            // §11 "weekly, monthly, yearly or user-defined interval"; F3
+            // spec §27 "known periodic expenses may be normalised monthly
+            // as amount / interval months") is WEEKLY ×52/12, MONTHLY ×1,
+            // QUARTERLY /3, YEARLY /12 — implemented in
+            // monthlyCommitmentAmount and ready to activate once the owner
+            // approves the vocabulary and the payload contract.
             String firstFrequency = frequencyCount > 0 ? frequencyTexts[0] : "";
             AssessmentStatusMapper.SlotStatus status =
                     AssessmentStatusMapper.unverifiedFrequency(firstFrequency);
@@ -460,8 +512,51 @@ public final class EvidenceAssembler {
         // is not exposed — INSUFFICIENT, never zero
         builder.aggregateEligibleNetExpenses(null, AvailabilityStatus.INSUFFICIENT);
         // BOF: BLOCKED definition — MISSING (truthful)
-        builder.overrunCategoryMonths(null, AvailabilityStatus.MISSING);
-        builder.eligibleBudgetedCategoryMonths(null, AvailabilityStatus.MISSING);
+        // ---- WS-A3 (WP08): BOF category-month aggregation from F2
+        // utilisation evidence. Spec §3.2 C: BOF = Overrun Category-Months /
+        // Eligible Budgeted Category-Months × 100%, minimum three eligible
+        // complete category-month observations; eligibility follows the F2
+        // contract — unbudgeted and zero-spending-budget categories are
+        // never counted, and a row is eligible only when F2 reports it
+        // AVAILABLE with a positive monthly budget. A row overruns when its
+        // netExpenses exceed its monthlyBudget (F2's own verbatim values).
+        // Plain arrays; no Collections.
+        int eligibleCategoryMonths = 0;
+        int overrunCategoryMonths = 0;
+        if (f2PerMonth != null) {
+            for (int i = 0; i < f2PerMonth.length; i++) {
+                if (f2PerMonth[i] == null) {
+                    continue;
+                }
+                EvidenceItem[] utilisationRows = items(f2PerMonth[i],
+                        EvidenceFamily.BUDGET_UTILISATION);
+                for (EvidenceItem row : utilisationRows) {
+                    if (row.availability() == SourceAvailability.AVAILABLE
+                            && row.payload() instanceof EvidencePayload.BudgetUtilisationPayload up
+                            && !up.unbudgeted() && !up.zeroSpendingBudget()
+                            && up.monthlyBudget() != null
+                            && up.monthlyBudget().signum() > 0) {
+                        eligibleCategoryMonths++;
+                        if (up.netExpenses() != null
+                                && up.netExpenses().compareTo(up.monthlyBudget()) > 0) {
+                            overrunCategoryMonths++;
+                        }
+                    }
+                }
+            }
+        }
+        if (eligibleCategoryMonths >= 3) {
+            builder.overrunCategoryMonths(
+                    java.math.BigDecimal.valueOf(overrunCategoryMonths),
+                    AvailabilityStatus.AVAILABLE);
+            builder.eligibleBudgetedCategoryMonths(
+                    java.math.BigDecimal.valueOf(eligibleCategoryMonths),
+                    AvailabilityStatus.AVAILABLE);
+        } else {
+            builder.overrunCategoryMonths(null, AvailabilityStatus.INSUFFICIENT);
+            builder.eligibleBudgetedCategoryMonths(null,
+                    AvailabilityStatus.INSUFFICIENT);
+        }
         buffer = addIdentitySource(buffer, burItem);
 
         // ---- B03: multi-month aggregation across ALL retrieved months ----
@@ -473,6 +568,14 @@ public final class EvidenceAssembler {
         String firstMissingReason = null;
         int incomeObservations = 0;
         int monthsWithTransactionEvidence = 0;
+        // G-03-A3: production monthly Net Cash Flow — F1's own
+        // FinancialSummary.netCashFlow per month, consumed verbatim (Java
+        // authoritative; no caller-supplied observations). Plain arrays.
+        java.math.BigDecimal[] monthlyNcf =
+                new java.math.BigDecimal[f1PerMonth.length];
+        java.time.YearMonth[] monthlyNcfPeriods =
+                new java.time.YearMonth[f1PerMonth.length];
+        int monthlyNcfCount = 0;
         for (int i = 0; i < f1PerMonth.length; i++) {
             EvidenceItem summaryItem = find(f1PerMonth[i],
                     EvidenceFamily.F1_PERIOD_SUMMARY);
@@ -493,6 +596,9 @@ public final class EvidenceAssembler {
                 continue;
             }
             monthsAggregated++;
+            monthlyNcf[monthlyNcfCount] = p.netCashFlow();
+            monthlyNcfPeriods[monthlyNcfCount] = p.period();
+            monthlyNcfCount++;
             totalIncome = totalIncome.add(p.totalIncome());
             totalGross = totalGross.add(p.grossExpenses());
             totalRefunds = totalRefunds.add(p.refundReceived());
@@ -533,24 +639,55 @@ public final class EvidenceAssembler {
                         + (firstMissingReason != null
                                 ? " (first: " + firstMissingReason + ")" : ""));
 
-        // ---- AME (D-7/B05): eligibility separated from completeness ----
-        // completeness cannot be established today (no F1 mechanism); the
-        // accepted provisional/full rule is preserved in the supplemental
-        // evidence while the slot stays INSUFFICIENT (the AssessmentInput
-        // contract cannot represent a provisional AME — no status misused)
+        // ---- AME (D-7/B05, WP08 pre-finalisation correction): AME is
+        // "Feature 1 derived average using eligible recent months" (F1 spec
+        // §9.3), and an eligible month is a COMPLETE calendar month whose
+        // authoritative transaction history has been entirely captured. F1
+        // exposes NO completeness mechanism: an AVAILABLE F1_PERIOD_SUMMARY
+        // proves only that F1 computed a summary from the transactions
+        // currently stored — not that the month's full history was read, and
+        // transaction existence is not completeness evidence. Verified
+        // against the F1 model/services: TransactionRole carries no
+        // completeness concept, the opening-balance start date bounds only
+        // the account's observable period (never capture completeness), and
+        // FinancialSummaryService.calculate() runs on whatever rows exist.
+        // Per the authorised D-7 mapping rule the caller must therefore
+        // never claim completeness it cannot evidence: AME fails safe as
+        // INSUFFICIENT with the exact upstream dependency recorded. The
+        // provisional/full rule remains preserved in SupplementalEvidence
+        // (unreachable today) and in
+        // AssessmentStatusMapper.averageMonthlyExpensesEligibility, ready
+        // to activate when F1 ships an explicit completeness contract.
+        // Plain arrays; no Collections.
         AssessmentStatusMapper.SlotStatus ameStatus =
                 AssessmentStatusMapper.averageMonthlyExpensesEligibility(
                         false, 0);
         builder.averageMonthlyExpenses(null, ameStatus.status());
 
-        // ---- MNRI (WP-02 invariant preserved) ----
+        // ---- MNRI (WP08 pre-finalisation correction): Monthly Normalised
+        // Recurring Income excludes one-off income, refunds, savings
+        // interest and internal transfers (spec §3.2/§19.1). F1 exposes NO
+        // authoritative recurrence indicator: TransactionRole is
+        // STANDARD/REFUND/SAVINGS_INTEREST only, STANDARD is the ordinary
+        // transaction role (not recurrence evidence), and recurrence must
+        // never be inferred from descriptions, category labels or income
+        // appearing in multiple months. Treating STANDARD INCOME as
+        // recurring would also misclassify one-off income, refunds carried
+        // as income rows and expense-only months. Per the approved rule,
+        // MNRI fails safe as INSUFFICIENT with 0 observations and the exact
+        // F1 dependency recorded: an authoritative recurring-income
+        // classification (F1 field or contract) is required before any
+        // normalisation. Plain arrays; no Collections.
         builder.mnri(new MnriResult(null, AvailabilityStatus.INSUFFICIENT,
                 0,
-                "recurring-income classification pending owner confirmation "
-                + "(F1 category mapping, Amzar); " + incomeObservations
-                + " income transaction(s) observed across "
-                + monthsWithTransactionEvidence + " month(s) but not "
-                + "classified recurring; no monthly amount is inferred",
+                "recurring income requires authoritative recurrence evidence"
+                        + " that F1 does not provide: TransactionRole.STANDARD"
+                        + " is the ordinary role, not recurrence evidence, and"
+                        + " recurrence is never inferred from descriptions,"
+                        + " categories or income in multiple months (one-off"
+                        + " income, refunds and savings interest excluded per"
+                        + " spec); F1 dependency: an explicit recurring-income"
+                        + " classification; no monthly amount is inferred",
                 new SourceReference[0]));
 
         // ---- B04/D-6: zero identity sources fails; never synthetic ----
@@ -570,7 +707,13 @@ public final class EvidenceAssembler {
             SupplementalEvidence supplemental = new SupplementalEvidence(
                     burRatio, burNote, trim(frequencyTexts, frequencyCount),
                     monthsWithTransactionEvidence, 0);
-            return new AssemblyOutcome(input, supplemental, null, aggregateReason);
+            java.math.BigDecimal[] exactNcf = new java.math.BigDecimal[monthlyNcfCount];
+            java.time.YearMonth[] exactNcfPeriods =
+                    new java.time.YearMonth[monthlyNcfCount];
+            System.arraycopy(monthlyNcf, 0, exactNcf, 0, monthlyNcfCount);
+            System.arraycopy(monthlyNcfPeriods, 0, exactNcfPeriods, 0, monthlyNcfCount);
+            return new AssemblyOutcome(input, supplemental, null, aggregateReason,
+                    exactNcf, exactNcfPeriods);
         } catch (IllegalArgumentException buildFailure) {
             return new AssemblyOutcome(null, null, "input-build",
                     "AssessmentInput validation failed: "
@@ -756,5 +899,36 @@ public final class EvidenceAssembler {
         EvidenceItem[] exact = new EvidenceItem[n];
         System.arraycopy(out, 0, exact, 0, n);
         return exact;
+    }
+
+    /**
+     * WS-C2 (WP08): normalises one debt commitment to a monthly amount
+     * using the spec-approved periodic-expense method (amount / interval
+     * months) over F1's documented frequency examples. Returns null when
+     * the frequency is outside the canonical vocabulary — the caller fails
+     * closed with the raw text (never silently interpreted). Effective-date
+     * handling: the commitment record itself is the effective state as
+     * retrieved by F1 (F1 returns only currently-effective commitments
+     * through its read API); expired commitments are F1-filtered.
+     */
+    static java.math.BigDecimal monthlyCommitmentAmount(
+            java.math.BigDecimal amount, String frequency) {
+        if (amount == null || frequency == null) {
+            return null;
+        }
+        String f = frequency.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (f) {
+            case "WEEKLY" -> amount.multiply(java.math.BigDecimal
+                    .valueOf(52)).divide(java.math.BigDecimal.valueOf(12),
+                    com.errorocc8.smartsttudentbudgettracker.advisor.domain.assessment.FinancialAssessmentEngine.DIVISION_CONTEXT);
+            case "MONTHLY", "PER MONTH", "1 MONTH", "EVERY MONTH" -> amount;
+            case "QUARTERLY", "EVERY 3 MONTHS", "3 MONTHS" -> amount.divide(
+                    java.math.BigDecimal.valueOf(3),
+                    com.errorocc8.smartsttudentbudgettracker.advisor.domain.assessment.FinancialAssessmentEngine.DIVISION_CONTEXT);
+            case "YEARLY", "ANNUALLY", "ANNUAL" -> amount.divide(
+                    java.math.BigDecimal.valueOf(12),
+                    com.errorocc8.smartsttudentbudgettracker.advisor.domain.assessment.FinancialAssessmentEngine.DIVISION_CONTEXT);
+            default -> null;
+        };
     }
 }

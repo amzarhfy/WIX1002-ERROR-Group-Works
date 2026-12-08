@@ -398,9 +398,13 @@ class Wp0605AdvisoryFacadeTest {
     @Test
     void statelessByConstructionNoMutableFields() throws Exception {
         var fields = AdvisoryFacade.class.getDeclaredFields();
-        assertEquals(2, fields.length);
+        // WP08-05 corrective F-02: the CR01-11 trigger hook is an additive
+        // final field (still stateless — never reassigned).
+        assertEquals(4, fields.length);
         boolean hasAssembler = false;
         boolean hasGuidanceService = false;
+        boolean hasPublicationPort = false;
+        boolean hasTriggerHook = false;
         for (var field : fields) {
             assertTrue(java.lang.reflect.Modifier.isFinal(field.getModifiers()),
                     () -> "AdvisoryFacade field must be final: " + field.getName());
@@ -409,10 +413,19 @@ class Wp0605AdvisoryFacadeTest {
             } else if (field.getType() == com.errorocc8.smartsttudentbudgettracker
                     .advisor.ai.AdvisoryGuidanceService.class) {
                 hasGuidanceService = true;
+            } else if (field.getType() == AdvisoryFacade.AssessmentPublicationPort.class) {
+                hasPublicationPort = true;
+            } else if (java.util.function.BiFunction.class.isAssignableFrom(
+                    field.getType())) {
+                hasTriggerHook = true;
             }
         }
         assertTrue(hasAssembler, "AdvisoryFacade must hold final EvidenceAssembler");
         assertTrue(hasGuidanceService, "AdvisoryFacade must hold final AdvisoryGuidanceService");
+        assertTrue(hasPublicationPort,
+                "AdvisoryFacade must hold final AssessmentPublicationPort (O-3)");
+        assertTrue(hasTriggerHook,
+                "AdvisoryFacade must hold the final CR01-11 trigger hook");
     }
 
     // ============ 9. result invariants (C-01) ============

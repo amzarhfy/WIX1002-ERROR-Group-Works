@@ -34,6 +34,15 @@ public final class AdvisoryGuidanceService {
     private final AdvisoryPromptBuilder promptBuilder;
     private final AiTransportPort aiTransport;
     private final ConversationHistoryStore historyStore;
+    // CR01-11: optional insight-pipeline integration (detection → lifecycle →
+    // persistence). Null = not wired (no insight recording). Additive
+    // dependency — the existing constructors are preserved. NOTE (owner
+    // review): the hook is available but not yet triggering — financial
+    // insights must be detected from authoritative F1/F2 evidence (spec
+    // §4.1), never from user queries; evidence-based triggering remains
+    // outstanding.
+    private final com.errorocc8.smartsttudentbudgettracker.advisor.insight
+            .InsightDetectionOrchestrator insightOrchestrator;
 
     public AdvisoryGuidanceService() {
         this(new RequestScopeClassifier(),
@@ -51,6 +60,26 @@ public final class AdvisoryGuidanceService {
             AdvisoryPromptBuilder promptBuilder,
             AiTransportPort aiTransport,
             ConversationHistoryStore historyStore) {
+        this(classifier, rejectedRequestLogger, sessionManager, promptBuilder,
+                aiTransport, historyStore, null);
+    }
+
+    /**
+     * CR01-11: additive constructor wiring the optional insight pipeline.
+     * When {@code insightOrchestrator} is non-null, in-scope guidance
+     * outcomes with an assessment context are recorded through the insight
+     * pipeline (detection → lifecycle → persistence, Java-authoritative per
+     * spec §4.1); when null, no insight recording occurs.
+     */
+    public AdvisoryGuidanceService(
+            RequestScopeClassifier classifier,
+            RejectedRequestLogger rejectedRequestLogger,
+            AdvisorySessionManager sessionManager,
+            AdvisoryPromptBuilder promptBuilder,
+            AiTransportPort aiTransport,
+            ConversationHistoryStore historyStore,
+            com.errorocc8.smartsttudentbudgettracker.advisor.insight
+                    .InsightDetectionOrchestrator insightOrchestrator) {
         if (classifier == null || rejectedRequestLogger == null || sessionManager == null
                 || promptBuilder == null || aiTransport == null || historyStore == null) {
             throw new IllegalArgumentException("All AdvisoryGuidanceService collaborators are required.");
@@ -61,6 +90,7 @@ public final class AdvisoryGuidanceService {
         this.promptBuilder = promptBuilder;
         this.aiTransport = aiTransport;
         this.historyStore = historyStore;
+        this.insightOrchestrator = insightOrchestrator;
     }
 
     public String startGuidanceSession() {
@@ -110,6 +140,14 @@ public final class AdvisoryGuidanceService {
     }
 
     private AdvisoryGuidanceResult handleInScope(AdvisoryGuidanceRequest request) {
+        // CR01-11 owner review: the insight pipeline hook is wired but must
+        // NOT record insights from user queries — financial insights are
+        // detected only from authoritative F1/F2 evidence (spec §4.1: Java
+        // validates data and evaluates triggers; a user query is not trigger
+        // evidence). Recording an SPENDING_BEHAVIOUR_INSIGHT per in-scope
+        // query would invent a financial insight. Evidence-based triggering
+        // (wiring the orchestrator to the assessment/monitoring evidence
+        // path) remains outstanding — see the CR-01 final report.
         String normalizedQuery = request.query().trim();
         GuidanceTurn[] history = sessionManager.snapshotBoundedHistory(request.sessionId());
         String prompt = promptBuilder.buildPrompt(
