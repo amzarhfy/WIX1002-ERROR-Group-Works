@@ -177,23 +177,48 @@ public final class AppLauncher {
         return new BootResult(boot(), false, openingBalance);
     }
 
-    /** Completes boot after the onboarding view collected opening values. */
+    /**
+     * Completes boot after the onboarding view collected opening values.
+     *
+     * <p>Feature 1 semantics (model/SavingsTarget vs model/SavingsTargetOpeningAllocation):
+     * the custom target's <em>goal amount</em> is the achievement target of the
+     * {@code SavingsTarget} record, while the <em>opening allocation</em> is actual
+     * money moved into that target and must sum into Initial Actual Savings. The
+     * two are entered separately; the goal never inflates the opening balance.</p>
+     */
     public static Backend finishSetup(BootResult pending,
             BigDecimal availableBalance, BigDecimal emergencySavings,
             BigDecimal unallocatedSavings, String customTargetName,
-            BigDecimal customTargetAmount) throws IOException {
-        SavingsTargetOpeningAllocation[] allocations = customTargetAmount.signum() > 0
+            BigDecimal customTargetGoal, BigDecimal customTargetAllocation) throws IOException {
+        return finishSetup(pending, availableBalance, emergencySavings,
+                unallocatedSavings, customTargetName, customTargetGoal,
+                customTargetAllocation, DATA_DIR);
+    }
+
+    /** Testable variant: same semantics over an explicit data directory. */
+    static Backend finishSetup(BootResult pending,
+            BigDecimal availableBalance, BigDecimal emergencySavings,
+            BigDecimal unallocatedSavings, String customTargetName,
+            BigDecimal customTargetGoal, BigDecimal customTargetAllocation,
+            java.nio.file.Path dataDir) throws IOException {
+        boolean hasTarget = customTargetGoal.signum() > 0;
+        SavingsTargetOpeningAllocation[] allocations = hasTarget && customTargetAllocation.signum() > 0
                 ? new SavingsTargetOpeningAllocation[] {
                         new SavingsTargetOpeningAllocation(
                                 "CUSTOM-" + customTargetName.toUpperCase().replace(' ', '-'),
-                                customTargetAmount) }
+                                customTargetAllocation) }
                 : new SavingsTargetOpeningAllocation[0];
         OpeningBalance opening = pending.openingBalanceService.initialize(
-                availableBalance, emergencySavings.add(unallocatedSavings).add(customTargetAmount),
+                availableBalance,
+                emergencySavings.add(unallocatedSavings).add(customTargetAllocation),
                 emergencySavings, unallocatedSavings, allocations);
-        String customTargetId = customTargetAmount.signum() > 0
-                ? allocations[0].targetId() : null;
-        return boot(opening, customTargetId, customTargetName);
+        String customTargetId = hasTarget ? allocations.length > 0
+                ? allocations[0].targetId() : targetIdFor(customTargetName) : null;
+        return boot(opening, customTargetId, customTargetName, customTargetGoal, dataDir);
+    }
+
+    private static String targetIdFor(String customTargetName) {
+        return "CUSTOM-" + customTargetName.toUpperCase().replace(' ', '-');
     }
 
     /** Launches the JavaFX GUI. */
@@ -207,16 +232,27 @@ public final class AppLauncher {
 
     /** Full boot from an existing opening balance (no pending custom target). */
     static Backend boot() throws IOException {
+        return boot(DATA_DIR);
+    }
+
+    /** Testable boot over an explicit data directory. */
+    static Backend boot(java.nio.file.Path dataDir) throws IOException {
         OpeningBalanceFileStore openingFile =
-                new OpeningBalanceFileStore(DATA_DIR.resolve("opening_balance.txt"));
+                new OpeningBalanceFileStore(dataDir.resolve("opening_balance.txt"));
         OpeningBalanceService openingBalance = new OpeningBalanceService(openingFile);
         OpeningBalance opening = openingBalance.loadExisting();
-        return boot(opening, null, null);
+        return boot(opening, null, null, null, dataDir);
     }
 
     private static Backend boot(OpeningBalance opening, String customTargetId,
-            String customTargetName) throws IOException {
-        Files.createDirectories(DATA_DIR);
+            String customTargetName, java.nio.file.Path dataDir) throws IOException {
+        return boot(opening, customTargetId, customTargetName, null, dataDir);
+    }
+
+    private static Backend boot(OpeningBalance opening, String customTargetId,
+            String customTargetName, BigDecimal customTargetGoal,
+            java.nio.file.Path dataDir) throws IOException {
+        Files.createDirectories(dataDir);
         LocalDate today = LocalDate.now();
         StringBuilder warning = new StringBuilder();
 
@@ -224,7 +260,7 @@ public final class AppLauncher {
         // A fresh installation has no installation-state record; the counter
         // manager fails closed until CONFIRMED_NEW is recorded (C4-WP02), so
         // record it once before any allocation.
-        java.nio.file.Path counterFile = DATA_DIR.resolve("id_counters.txt");
+        java.nio.file.Path counterFile = dataDir.resolve("id_counters.txt");
         if (!com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState
                 .isEstablished(counterFile)) {
             com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState
@@ -232,21 +268,21 @@ public final class AppLauncher {
                             com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState.Status.CONFIRMED_NEW);
         }
         IdCounterManager sharedCounters = new IdCounterManager(
-                counterFile, DATA_DIR.resolve("id_counters.lock"));
+                counterFile, dataDir.resolve("id_counters.lock"));
         SharedCounterRegistry.registerAll(sharedCounters);
         F1SharedCounterFactory f1Counters = new F1SharedCounterFactory(sharedCounters);
 
         // ---- Feature 1: opening balance service (re-load persisted state so
         // the account book supplier holds the current value) ----
         OpeningBalanceFileStore openingFile =
-                new OpeningBalanceFileStore(DATA_DIR.resolve("opening_balance.txt"));
+                new OpeningBalanceFileStore(dataDir.resolve("opening_balance.txt"));
         OpeningBalanceService openingBalance = new OpeningBalanceService(openingFile);
         openingBalance.loadExisting();
         AccountBookService accountBook = openingBalance.accountBookService();
 
         // ---- Feature 1: categories ----
         CategoryStore categoryStore = new CategoryStore();
-        CategoryFileStore categoryFile = new CategoryFileStore(DATA_DIR.resolve("categories.txt"));
+        CategoryFileStore categoryFile = new CategoryFileStore(dataDir.resolve("categories.txt"));
         CategoryService categories = new CategoryService(categoryStore, categoryFile,
                 f1Counters.categoryIdFunction());
         loadOrInit("categories", categoryFile.exists(),
@@ -254,18 +290,20 @@ public final class AppLauncher {
 
         // ---- Feature 1: savings (before adjustments, which depend on it) ----
         SavingsStore savingsStore = new SavingsStore();
-        SavingsFileStore savingsFile = new SavingsFileStore(DATA_DIR.resolve("savings.txt"));
+        SavingsFileStore savingsFile = new SavingsFileStore(dataDir.resolve("savings.txt"));
         SavingsService savings = new SavingsService(savingsStore, savingsFile,
                 localCounter("SAV"));
         if (!savingsFile.exists()) {
             // The opening allocation references a custom target, so the
             // matching target must exist before initialize() validates it.
+            // The goal amount is the user's achievement goal; the money
+            // actually placed in the target is the opening allocation.
             com.errorocc8.smartsttudentbudgettracker.model.SavingsTarget[] initialTargets =
                     customTargetId == null
                             ? new com.errorocc8.smartsttudentbudgettracker.model.SavingsTarget[0]
                             : new com.errorocc8.smartsttudentbudgettracker.model.SavingsTarget[] {
                                     new com.errorocc8.smartsttudentbudgettracker.model.SavingsTarget(
-                                            customTargetId, customTargetName, new BigDecimal("1.00")) };
+                                            customTargetId, customTargetName, customTargetGoal) };
             savings.initialize(opening, initialTargets, true);
         } else {
             savings.loadExisting(opening);
@@ -274,7 +312,7 @@ public final class AppLauncher {
         // ---- Feature 1: financial adjustments ----
         FinancialAdjustmentStore adjustmentStore = new FinancialAdjustmentStore();
         FinancialAdjustmentFileStore adjustmentFile =
-                new FinancialAdjustmentFileStore(DATA_DIR.resolve("financial_adjustments.txt"));
+                new FinancialAdjustmentFileStore(dataDir.resolve("financial_adjustments.txt"));
         FinancialAdjustmentService adjustments = new FinancialAdjustmentService(
                 adjustmentStore, adjustmentFile,
                 localCounter("ADJ"),
@@ -287,14 +325,14 @@ public final class AppLauncher {
 
         // ---- Feature 1: debt ----
         DebtAccountStore debtAccountStore = new DebtAccountStore();
-        DebtAccountFileStore debtAccountFile = new DebtAccountFileStore(DATA_DIR.resolve("debt_accounts.txt"));
+        DebtAccountFileStore debtAccountFile = new DebtAccountFileStore(dataDir.resolve("debt_accounts.txt"));
         DebtAccountService debtAccounts = new DebtAccountService(debtAccountStore, debtAccountFile,
                 localCounter("DBT"));
         loadOrInit("debt accounts", debtAccountFile.exists(),
                 () -> debtAccounts.loadExisting(), () -> debtAccounts.initializeEmpty(true), warning);
 
         DebtCommitmentStore commitmentStore = new DebtCommitmentStore();
-        DebtCommitmentFileStore commitmentFile = new DebtCommitmentFileStore(DATA_DIR.resolve("debt_commitments.txt"));
+        DebtCommitmentFileStore commitmentFile = new DebtCommitmentFileStore(dataDir.resolve("debt_commitments.txt"));
         DebtCommitmentService debtCommitments = new DebtCommitmentService(commitmentStore, commitmentFile,
                 debtAccountStore,
                 localCounter("CMT"));
@@ -303,15 +341,15 @@ public final class AppLauncher {
 
         DebtPaymentAllocationStore allocationStore = new DebtPaymentAllocationStore();
         DebtPaymentAllocationFileStore allocationFile =
-                new DebtPaymentAllocationFileStore(DATA_DIR.resolve("debt_payment_allocations.txt"));
+                new DebtPaymentAllocationFileStore(dataDir.resolve("debt_payment_allocations.txt"));
 
         PayLaterInstallmentStore installmentStore = new PayLaterInstallmentStore();
         PayLaterInstallmentFileStore installmentFile =
-                new PayLaterInstallmentFileStore(DATA_DIR.resolve("paylater_installments.txt"));
+                new PayLaterInstallmentFileStore(dataDir.resolve("paylater_installments.txt"));
 
         // ---- Feature 1: transactions (needs debt allocation supplier) ----
         TransactionStore transactionStore = new TransactionStore();
-        TransactionFileStore transactionFile = new TransactionFileStore(DATA_DIR.resolve("transactions.txt"));
+        TransactionFileStore transactionFile = new TransactionFileStore(dataDir.resolve("transactions.txt"));
         TransactionService transactions = new TransactionService(transactionStore, categoryStore,
                 f1Counters.transactionIdSupplier(), transactionFile, accountBook,
                 adjustments::getAll, allocationStore::getAll);
@@ -335,7 +373,7 @@ public final class AppLauncher {
         RefundService refunds = new RefundService(transactionStore, categoryStore, transactionFile,
                 f1Counters.transactionIdSupplier());
         SubscriptionStore subscriptionStore = new SubscriptionStore();
-        SubscriptionFileStore subscriptionFile = new SubscriptionFileStore(DATA_DIR.resolve("subscriptions.txt"));
+        SubscriptionFileStore subscriptionFile = new SubscriptionFileStore(dataDir.resolve("subscriptions.txt"));
         SubscriptionService subscriptions = new SubscriptionService(subscriptionStore, subscriptionFile,
                 localCounter("SUB"));
         loadOrInit("subscriptions", subscriptionFile.exists(),
@@ -358,7 +396,7 @@ public final class AppLauncher {
         BudgetRevisionStore bpRevisions = new BudgetRevisionStore();
         F2SharedCounterAdapter f2CounterAdapter = new F2SharedCounterAdapter(sharedCounters);
         IdCounterRepository f2Counters = new IdCounterRepository(f2CounterAdapter);
-        BudgetPlannerRepository bpRepository = new BudgetPlannerRepository(DATA_DIR,
+        BudgetPlannerRepository bpRepository = new BudgetPlannerRepository(dataDir,
                 bpCategories, bpPeriods, bpBudgets, bpAllocations, bpMappings,
                 bpAlerts, bpThresholdStates, bpRevisions, f2Counters);
         bpRepository.loadAll(bpCategories, bpPeriods, bpBudgets, bpAllocations,
@@ -379,7 +417,7 @@ public final class AppLauncher {
         GoalManagementService goals;
         try {
             goals = new GoalManagementService(
-                    new GoalFileStore(GoalFileStore.DEFAULT_GOALS_PATH),
+                    new GoalFileStore(dataDir.resolve("f3_goals.txt")),
                     new F1SavingsTargetAdapter());
         } catch (com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.PersistenceFormatException corruptedGoals) {
             throw new IOException("Goal data is corrupted: " + corruptedGoals.getMessage(), corruptedGoals);
