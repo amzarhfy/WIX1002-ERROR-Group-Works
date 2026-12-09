@@ -1,0 +1,2 @@
+#F3_INSIGHTS|schemaVersion=1
+INS-DUP|INSFAM-3EF0D67C||1|BUDGET_PERFORMANCE_INSIGHT|THRESHOLD|Aggregate Budget Utilisation Ratio exceeds 100% of eligible monthly spending budgets|2026-12|BUR > 100% (F2 eligibility contract, D-5 verbatim ratio)|2026-12-08T00:00:00Z|BUR 150% for period 2026-12 (F2 verbatim ratio, MRV-1.0)|NEW|MEDIUM|||2026-12-08T00:00:00Z@MEDIUM
