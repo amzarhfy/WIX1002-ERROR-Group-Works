@@ -36,8 +36,8 @@ public class SavingsDebtView extends VBox {
     public SavingsDebtView(AppLauncher.Backend backend, BudgetTrackerApp app) {
         this.backend = backend;
         this.app = app;
-        setSpacing(10);
-        setPadding(new Insets(12, 16, 12, 16));
+        setSpacing(14);
+        setPadding(new Insets(16, 20, 16, 20));
 
         Label savingsHeader = new Label("SAVINGS TARGETS");
         savingsHeader.getStyleClass().add("section-header");
@@ -223,7 +223,7 @@ public class SavingsDebtView extends VBox {
         }
         try {
             BigDecimal delta = new BigDecimal(amount.getText().trim().replace(",", ""));
-            boolean confirmed = Fx.confirm("Apply adjustment of " + delta.toPlainString()
+            boolean confirmed = Fx.warn("Apply adjustment of " + delta.toPlainString()
                     + " RM to " + bucketBox.getValue() + "?", "Confirm Adjustment");
             if (!confirmed) {
                 return;

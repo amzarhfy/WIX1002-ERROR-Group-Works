@@ -45,8 +45,8 @@ public class TransactionsView extends VBox {
     public TransactionsView(AppLauncher.Backend backend, BudgetTrackerApp app) {
         this.backend = backend;
         this.app = app;
-        setSpacing(10);
-        setPadding(new Insets(12, 16, 12, 16));
+        setSpacing(14);
+        setPadding(new Insets(16, 20, 16, 20));
 
         Button add = new Button("+  Add");
         add.getStyleClass().add("button");

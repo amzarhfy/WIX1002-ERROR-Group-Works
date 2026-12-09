@@ -50,8 +50,8 @@ public class HistoryView extends VBox {
         this.app = app;
         this.facade = backend.advisoryFacade;
         this.lifecycle = backend.f3Lifecycle;
-        setSpacing(10);
-        setPadding(new Insets(12, 16, 12, 16));
+        setSpacing(14);
+        setPadding(new Insets(16, 20, 16, 20));
 
         consentBox.getItems().addAll(
                 "Private: don't use my education level",

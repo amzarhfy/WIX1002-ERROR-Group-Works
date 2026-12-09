@@ -35,7 +35,7 @@ public class HomeView extends VBox {
     public HomeView(AppLauncher.Backend backend, BudgetTrackerApp app) {
         this.backend = backend;
         this.app = app;
-        setSpacing(14);
+        setSpacing(16);
         setPadding(new javafx.geometry.Insets(12, 16, 12, 16));
 
         getChildren().addAll(

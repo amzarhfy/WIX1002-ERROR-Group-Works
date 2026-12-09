@@ -120,10 +120,10 @@ public class BudgetTrackerApp extends Application {
                 Fx.field("Custom Target Amount (RM)", customAmount),
                 begin);
         card.getStyleClass().add("card");
-        card.setPadding(new Insets(8));
+        card.setPadding(new Insets(24));
 
         VBox centre = new VBox(card);
-        centre.setPadding(new Insets(16));
+        centre.setPadding(new Insets(24));
         centre.setAlignment(Pos.TOP_CENTER);
         root.setCenter(centre);
     }
