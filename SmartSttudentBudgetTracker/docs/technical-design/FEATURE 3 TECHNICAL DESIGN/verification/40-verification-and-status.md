@@ -99,7 +99,7 @@ GUI + application bootstrap (JavaFX app, PR #37) and automatic Action Plan gener
 
 | Package | State |
 |---|---|
-| WP08-03 AI integration verification | **Owner-accepted** (limitations preserved: live connectivity NOT VERIFIED, D-D pending, D-C deferred, goal mutation isolation not fully verified in the fixture) |
+| WP08-03 AI integration verification | **Owner-accepted.** Historical acceptance limitations preserved: at the time of WP08-03 acceptance, live connectivity was NOT VERIFIED (`CONFIG_UNAVAILABLE`), D-D was pending, D-C was deferred, and goal mutation isolation was not fully verified in the fixture. Subsequent separate minimal live verification on 2026-12-09 succeeded (real HTTPS round-trip and F3 guidance `OUTCOME=ANSWERED`). This later verification does not retroactively alter the original acceptance evidence. |
 | WP08-04 compliance review | **Owner-accepted and closed** (historical acceptance preserved); later finding resolutions are separate owner decisions — F-C1–F-C3 resolved (WP08-05), F-C4 **CLOSED/RESOLVED** and F-C5 **RESOLVED** (owner decisions, 2026-12-09) |
 | WP08-05 implementation + corrective round | Implemented; verification reported; **final owner acceptance not yet given** |
 | C-4 implementation/closure | **Pending owner acceptance** (contract approved; implementation live) |

@@ -58,7 +58,7 @@ Statuses are separated deliberately: **Approval** (owner decision evidence) ·
 
 | Package | Acceptance state |
 |---|---|
-| WP08-03 (AI integration verification) | **Owner-accepted.** Limitations preserved: live connectivity NOT VERIFIED (`CONFIG_UNAVAILABLE`); D-D pending; D-C deferred; goal mutation isolation not fully verified in the fixture. |
+| WP08-03 (AI integration verification) | **Owner-accepted.** Historical acceptance limitations preserved: at the time of WP08-03 acceptance, live connectivity was NOT VERIFIED (`CONFIG_UNAVAILABLE`); D-D was pending; D-C was deferred; goal mutation isolation was not fully verified in the fixture. Subsequent separate minimal live verification on 2026-12-09 succeeded (real HTTPS round-trip and F3 guidance `OUTCOME=ANSWERED`). This later verification does not retroactively alter the original WP08-03 acceptance evidence. |
 | WP08-04 (compliance review) | **Owner-accepted and closed.** Findings were assessed against later WP08-05 evidence — F-C1 resolved (05A), F-C2/F-C3 resolved (05B/C), F-C4 **CLOSED/RESOLVED** (owner Decision A, 2026-12-09), F-C5 **RESOLVED** (confirmed coordination evidence; owner Decision C, 2026-12-09). The original acceptance event is not reopened; later resolutions are separate owner decisions. |
 | WP08-05 | Implementation authorised; implementation + corrective round **reported completed**; verification per the 1066 baseline. **Final owner acceptance NOT inferred.** |
 | C-4 | Contract approved; implementation completed; **closure pending owner acceptance**. |

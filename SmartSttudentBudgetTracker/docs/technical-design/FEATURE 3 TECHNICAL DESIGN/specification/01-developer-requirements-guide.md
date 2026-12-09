@@ -17,9 +17,16 @@ records.
 Guidance · Financial Action Planning · Progress Monitoring · Advisory Management · Financial
 Goal Management subsystem · Cross-Cutting Requirements group.
 
-**Out of scope (spec §1.4):** GUI implementation (deferred per the G-14 milestone decision),
-AI provider plumbing beyond the approved contract, Web Search (pending D-D external
-verification), and any modification of F1/F2 records.
+**Out of scope (spec §1.4):** any modification of F1/F2 financial source records and
+AI provider plumbing beyond the approved contract. Web Search remains not implemented,
+pending D-D external verification.
+
+**GUI milestone clarification:** GUI implementation was deferred under the original
+G-14 milestone boundary during WP08-01. The GUI and application bootstrap have since
+been implemented through the JavaFX application (`frontend/AppLauncher`, PR #37),
+including production F1/F2/F3 wiring and the Advisor interface. This historical
+milestone decision does not mean that GUI implementation remains deferred.
+Outstanding GUI limitations are recorded in `40-verification-and-status.md`.
 
 ## 2. Component responsibilities (spec §2.1, §16.1)
 
@@ -137,7 +144,7 @@ Core business rules BR-01..BR-24 are in spec §26; the most load-bearing are BR-
 
 | Item | State | Reference |
 |---|---|---|
-| GUI and GUI-dependent integration | DEFERRED (G-14 milestone boundary) | WP08-01 gap register |
+| GUI and GUI-dependent integration | IMPLEMENTED — JavaFX application and production bootstrap (PR #37); outstanding GUI limitations remain | Production-readiness programme; `40-verification-and-status.md` |
 | Web Search (DR-08) | NOT IMPLEMENTED — pending D-D external verification | spec §5.1/§20.3; WP09-01 register |
 | F1 Custom Saving Target read for goals | **IMPLEMENTED** — `F1SavingsTargetServiceAdapter` reads the real F1 `SavingsService` (zero vs unavailable distinguished; read-only) | Production-readiness programme |
 | F1/F2 action-execution contracts | **IMPLEMENTED** — `F1SavingsActionExecutor` / `F2BudgetActionExecutor` over the real owner services; unsupported operations disclose unavailability | Production-readiness programme |

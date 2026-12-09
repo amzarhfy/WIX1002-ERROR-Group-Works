@@ -85,7 +85,9 @@ never silently reconciled.
   (currently: WP08-03 and WP08-04 only — see `40-verification-and-status.md` §7).
 - **PENDING DEPENDENCY** — blocked on an external owner contract (F1/F2).
 - **PENDING OWNER DECISION** — requires Khairul; do not invent.
-- **DEFERRED** — deliberately postponed (e.g., D-C, GUI/bootstrap).
+- **DEFERRED** — deliberately postponed (e.g., D-C provider `finish_reason` handling).
+- **PENDING DEPENDENCY** — blocked on an external verification or owner dependency
+  (e.g., D-D Web Search).
 - **NOT VERIFIED** — no execution evidence exists.
 
 ## 6. Authoritative links

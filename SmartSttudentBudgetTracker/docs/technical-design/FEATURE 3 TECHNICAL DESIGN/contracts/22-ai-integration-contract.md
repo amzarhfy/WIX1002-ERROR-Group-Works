@@ -121,14 +121,18 @@ This was a targeted verification, not an integrated testing campaign. No credent
 stored in documentation.
 
 - **D-C:** provider `finish_reason` (truncation) detection deferred for v1 — known
-  limitation, `ask(String)` unchanged.
+  limitation; `AIHelper.ask(String)` remains unchanged.
 - **D-D:** Web Search requires external verification by Khairul + Amzar — **NOT
   IMPLEMENTED**; do not represent it as working. (G-17: no Web Search surface exists in
   `AIHelper`/`AiTransportPort`.)
-- **Live provider connectivity:** never verified in any workspace so far
-  (`CONFIG_UNAVAILABLE`); mock/local transport evidence only.
-- CR01-11 trigger hook: wired; DEC-01 mapping active (Draft-only, CR11-B/C preserved)
-  unapproved (see `24-decision-register.md`).
+- **Live provider connectivity:** minimally verified on 2026-12-09. The verification
+  covered a real HTTPS round-trip and one F3 guidance request (`OUTCOME=ANSWERED`).
+  Full integrated live testing was not performed.
+- **CR01-11 trigger hook:** wired; DEC-01 mapping **OWNER-APPROVED AND ACTIVE**
+  (2026-12-09). BPI/SPI/DPPI/SBI generate Drafts; FSI/UFAI are advisory-only;
+  FGI is excluded. CR11 gates are preserved. DPPI execution currently discloses
+  `STATUS_UNAVAILABLE` because no safe F1 debt-payment executor exists.
+  See `24-decision-register.md`.
 
 ## 10. Security
 

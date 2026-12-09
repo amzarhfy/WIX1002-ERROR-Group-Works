@@ -60,9 +60,11 @@ stores for opening balance/transactions/savings/adjustments).
    only while `RUNNING`.
 4. `shutdown()` — idempotent; closes active AI guidance sessions; permanently disables
    publication on any retained facade reference.
-- **Deferred (G-14 boundary):** application bootstrap integration and GUI wiring — the
-  lifecycle exists; the JavaFX application (`frontend/AppLauncher`) is the production
-  bootstrap and wires F1/F2/F3 services (PR #37).
+- **Application bootstrap and GUI:** implemented. The original G-14 milestone
+  deferred GUI implementation at that stage; the JavaFX application
+  (`frontend/AppLauncher`) has since become the production bootstrap and wires
+  F1/F2/F3 services (PR #37). Outstanding GUI limitations are documented in
+  `40-verification-and-status.md`.
 
 ## 4. Assessment data flow
 

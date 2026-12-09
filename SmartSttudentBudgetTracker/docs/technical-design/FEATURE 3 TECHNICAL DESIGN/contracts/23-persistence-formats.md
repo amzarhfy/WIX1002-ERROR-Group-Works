@@ -113,7 +113,7 @@ reconciliation. Installation gating via `InstallationState` (`CONFIRMED_NEW` / e
   grep for goal/action/insight packages).
 - New stores must reuse `TxtRecordCodec`, the dual-lock + `force(true)` pattern, header
   validation, and fail-closed loading — do not invent a new persistence mechanism.
-- - Every new file needs an owner-approved schema header and an explicitly
+- Every new file needs an owner-approved schema header and an explicitly
   documented retention policy. When time-based retention is applied, its
   retention window must be owner-approved. An explicit owner decision not
   to apply time-based retention is also a valid retention policy and must

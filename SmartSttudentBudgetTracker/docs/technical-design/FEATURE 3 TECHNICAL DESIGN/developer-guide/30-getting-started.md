@@ -20,7 +20,7 @@
 ## 2. Build and test commands
 
 ```bash
-./mvnw test                      # full suite (baseline: 1066 tests, all green)
+./mvnw test                      # full suite (baseline: 1086 tests, all green at eaebd44)
 ./mvnw test "-Dtest=Wp08FullLifecycleTest"          # one class
 ./mvnw test "-Dtest=GoalManagementVerificationTest+ActionPlanVerificationTest"   # focused set
 ./mvnw clean test-compile        # clean rebuild (use after branch switches or
