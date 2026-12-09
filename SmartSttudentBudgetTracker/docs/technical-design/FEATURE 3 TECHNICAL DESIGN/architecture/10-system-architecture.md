@@ -1,7 +1,7 @@
 # Feature 3 System Architecture
 
 **Status:** ACTIVE — current implementation architecture
-**Last verified:** 2026-12-09 @ `ae75092` (112 production classes, 74 test classes, 1066 tests green)
+**Last verified:** 2026-12-09 @ `eaebd44` (production-readiness sync; 1086 tests green)
 **Authoritative sources:** `FEATURE_3_ARCHITECTURE.md` v1.0 (APPROVED baseline — binding),
 `WP07-01_COMPOSITION_ROOT_OWNERSHIP_AND_BOOTSTRAP_DESIGN.md` (composition/bootstrap design),
 actual source `src/main/java/com/errorocc8/smartsttudentbudgettracker/advisor/**`.
@@ -61,7 +61,8 @@ stores for opening balance/transactions/savings/adjustments).
 4. `shutdown()` — idempotent; closes active AI guidance sessions; permanently disables
    publication on any retained facade reference.
 - **Deferred (G-14 boundary):** application bootstrap integration and GUI wiring — the
-  lifecycle exists but no production `main` bootstrap is wired.
+  lifecycle exists; the JavaFX application (`frontend/AppLauncher`) is the production
+  bootstrap and wires F1/F2/F3 services (PR #37).
 
 ## 4. Assessment data flow
 
@@ -91,11 +92,13 @@ F2ReadAdapter ─→ F2EvidenceAdapter┘        (B01–B07 rules)        │
 requestFullAssessment ─→ InsightEvaluationService.evaluateFromAssessmentResult
         (records persisted before return — write-before-return ordering)
       ─→ ActionPlanTriggerIntegration (CR01-11 gate: allowlist BPI/SPI/FSI/DPPI/UFAI/SBI,
-         FGI excluded; R-01 mappings EMPTY ⇒ generation disabled)
+         FGI excluded; DEC-01 mapping ACTIVE — Draft-only generation for
+         BPI/SPI/DPPI/SBI; FSI/UFAI advisory-only)
       ─→ Draft Action Plan persisted under identity key (InsightFamilyID, assessment period)
 ```
 Dispatch (after explicit confirmation + stale-state revalidation) coordinates through
-`OwnerActionDispatcher`; F1/F2 execute their own mutations (execution contracts pending).
+`ProductionOwnerActionDispatcher`; F1/F2 execute their own mutations through the
+production executors (`F1SavingsActionExecutor` / `F2BudgetActionExecutor`).
 
 ## 6. Advisory (AI) flow
 
@@ -109,9 +112,11 @@ invalid-session requests never reach transport.
 ## 7. Dependency injection and ports
 
 - Constructor injection throughout; no service locator.
-- Ports for pending/pending-verification contracts: `SavingsTargetBoundary` (Level-1
+- Ports: `SavingsTargetBoundary` — production adapter `F1SavingsTargetServiceAdapter` over
+  the real F1 `SavingsService` (null-disclosing `F1SavingsTargetAdapter` remains the
+  fallback when no service is supplied),
   adapter reports unavailable), `F1ActionExecutorPort` / `F2ActionExecutorPort`
-  (PENDING DEPENDENCY), `AiTransportPort` (production adapter over unchanged `AIHelper`),
+  `AiTransportPort` (production adapter over unchanged `AIHelper`),
   `OwnerActionDispatcher` (owner-side execution seam).
 - Test-only seams: `FacadeFactory` (two-arg lambda target preserved), retention-purge and
   persistence-service constructor overloads.
@@ -138,6 +143,6 @@ coordinator (WP04 foundation). Details and every schema: `../contracts/23-persis
 | Evidence adapters (F1/F2), assembly | Implemented, verified |
 | AI guidance, scope validation, logging, purge | Implemented, verified (WP08-03 owner-accepted, with limitations) |
 | Insight detection/lifecycle/persistence | Implemented, verified |
-| Goal management (service/store/boundary) | Implemented, verified; F1 target read pending |
-| Action plan (store/registry/policy/integration) | Implemented, verified; F1/F2 execution pending |
-| GUI, application bootstrap, Web Search | Deferred / pending D-D |
+| Goal management (service/store/boundary) | Implemented, verified; F1 target read via production adapter |
+| Action plan (store/registry/policy/integration) | Implemented, verified; F1/F2 production executors + R-05 expiry live |
+| GUI, application bootstrap | Implemented (JavaFX, PR #37); Web Search | Deferred / pending D-D |

@@ -2,7 +2,7 @@
 
 **Status:** ACTIVE — implemented and verified (WP08-03 owner-accepted; limitations below are
 part of the acceptance)
-**Last verified:** 2026-12-09 @ `ae75092` against source
+**Last verified:** 2026-12-09 @ `eaebd44` against source
 (`service/AIHelper.java`, `advisor/ai/**`, `WP08_03_AIHELPER_F3_INTEGRATION_VERIFICATION_REPORT.md`)
 **Authority:** WP09-01 decision register (owner decisions dated 2026-12-07), spec §20,
 `WP09-01_REQUEST_SCOPE_POLICY.md`, `WP09-01_REQUEST_SCOPE_VALIDATOR_DESIGN.md`,
@@ -115,6 +115,11 @@ time-based retention period and no automatic purge for either file — see
 
 ## 9. Deferred / pending limitations (part of acceptance)
 
+**Live verification (2026-12-09):** a minimal live verification against the configured
+provider succeeded — real HTTPS round-trip plus one F3 guidance turn (`OUTCOME=ANSWERED`).
+This was a targeted verification, not an integrated testing campaign. No credentials are
+stored in documentation.
+
 - **D-C:** provider `finish_reason` (truncation) detection deferred for v1 — known
   limitation, `ask(String)` unchanged.
 - **D-D:** Web Search requires external verification by Khairul + Amzar — **NOT
@@ -122,7 +127,7 @@ time-based retention period and no automatic purge for either file — see
   `AIHelper`/`AiTransportPort`.)
 - **Live provider connectivity:** never verified in any workspace so far
   (`CONFIG_UNAVAILABLE`); mock/local transport evidence only.
-- CR01-11 trigger hook: wired but automatic generation disabled while R-01 mappings are
+- CR01-11 trigger hook: wired; DEC-01 mapping active (Draft-only, CR11-B/C preserved)
   unapproved (see `24-decision-register.md`).
 
 ## 10. Security

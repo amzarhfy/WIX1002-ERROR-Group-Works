@@ -1,7 +1,7 @@
 # Facade and Lifecycle API Contract
 
 **Status:** ACTIVE — actual public API reference
-**Last verified:** 2026-12-09 @ `ae75092` against source
+**Last verified:** 2026-12-09 @ `eaebd44` against source (production-readiness sync)
 (`advisor/application/AdvisoryFacade.java`, `Feature3ApplicationLifecycle.java`,
 `InsightEvaluationService.java`)
 **Authority:** source signatures; approved decisions O-1/O-3, FAC-AI-API, PROP-SESSION,
@@ -155,9 +155,21 @@ void recordOutcome(String insightFamilyId, String assessmentPeriod, ActionRespon
 boolean hasActivePlan(...); boolean isDispatchUnresolved(...);
 ActionRequest findRequest(...); ActionResponse findLatestResponse(...);
 ```
-Dispatch itself runs through `ActionPlanningService.dispatch(ActionRequest)` (confirmation
-gate, stale-state conflict, idempotency reservation). F1/F2 execution contracts are
-**PENDING DEPENDENCY** — the ports exist, no production adapter, no simulated outcomes.
+Dispatch for Draft plans runs through the production boundary
+`ProductionActionDispatchService.confirmAndDispatch(familyId, period, payloadOverride,
+currentSourceState)` (R-05 expiry guard → crash-window guard → CR11-C confirmation →
+`ActionPlanningService.dispatch` with confirmation gate, stale-state conflict and
+idempotency reservation → verbatim outcome persistence). Direct
+`ActionPlanningService.dispatch(ActionRequest)` remains available for pre-confirmed
+requests. F1/F2 execution is **PRODUCTION**: `ProductionOwnerActionDispatcher` routes to
+`F1SavingsActionExecutor` (SAVINGS-TRANSFER-PROPOSED, SAVINGS-TARGET-UPDATE-PROPOSED via
+the real `SavingsService`) and `F2BudgetActionExecutor` (BUDGET-SET-PROPOSED,
+BUDGET-ADJUST-PROPOSED, SPEND-CAP-PROPOSED via the real `BudgetPlannerService`), installed
+via `Feature3ApplicationLifecycle.setProductionExecutorFactories(F1ExecutorFactory,
+F2ExecutorFactory)`. Owner validation is authoritative; unsupported action types
+(including DEBT-PAYMENT-PROPOSED) return `STATUS_UNAVAILABLE` — no simulated outcomes.
+`readLinkedBalance` reads the real F1 balance via `F1SavingsTargetServiceAdapter` when the
+F1 service is wired (null remains the unavailable/unknown disclosure, never zero).
 
 ## 8. Exceptions and failure contract
 

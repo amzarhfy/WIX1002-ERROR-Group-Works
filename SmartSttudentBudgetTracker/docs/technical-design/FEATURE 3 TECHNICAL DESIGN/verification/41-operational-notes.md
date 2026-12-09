@@ -1,7 +1,7 @@
 # Operational Notes
 
 **Status:** ACTIVE — concise operational reference
-**Last verified:** 2026-12-09 @ `ae75092`
+**Last verified:** 2026-12-09 @ `eaebd44` (production-readiness sync)
 
 ---
 
@@ -67,6 +67,8 @@ remain unchanged for their own files.
 | F1/F2 service integrity fault during retrieval | `StateIntegrityException` propagated; never read as zero-valued evidence |
 | Persistence write failure (goals/actions) | In-memory state rolled back to the durable snapshot; exception surfaced |
 | Corrupt TXT store at startup | Startup aborted (fail closed) |
+| Dispatch attempt on an expired Draft | Refused before execution (`R-05 expiry` disclosure); Draft durably CANCELLED |
+| Dispatch to an unsupported/unconfigured owner module | `STATUS_UNAVAILABLE` disclosed (e.g. DEBT-PAYMENT-PROPOSED) — never simulated success |
 
 ## 7. Recovery considerations
 
@@ -77,6 +79,9 @@ remain unchanged for their own files.
   restart — the outcome is resolved through the owning module, never by re-dispatching.
 - Goal/action stores rebuild state from their records on restart (transition replay through
   the validated model API; registry/idempotency restoration).
+- R-05 Draft expiry runs at restore: a DRAFT plan older than 30 days is transitioned to
+  CANCELLED (disclosed reason persisted) and its identity key released — a fresh recurrence
+  can generate a new Draft; the original ActionID remains reserved for audit.
 
 ## 8. Concurrency
 

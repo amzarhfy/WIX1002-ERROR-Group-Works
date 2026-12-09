@@ -1,7 +1,7 @@
 # Feature 3 Developer Requirements Guide
 
 **Status:** ACTIVE — developer digest and navigation reference
-**Last verified:** 2026-12-09 @ `ae75092`
+**Last verified:** 2026-12-09 @ `eaebd44` (production-readiness sync)
 **Authoritative source:** `docs/specifications/FEATURE_3_FINANCIAL_ADVISOR.md` v1.0 (APPROVED) — the single source of truth for requirements. This guide is a **digest and navigation reference only**; it never redefines approved requirements. Original requirement identifiers (CF-nn, BR-nn, spec § references) are preserved so developers can trace back.
 
 ---
@@ -139,12 +139,14 @@ Core business rules BR-01..BR-24 are in spec §26; the most load-bearing are BR-
 |---|---|---|
 | GUI and GUI-dependent integration | DEFERRED (G-14 milestone boundary) | WP08-01 gap register |
 | Web Search (DR-08) | NOT IMPLEMENTED — pending D-D external verification | spec §5.1/§20.3; WP09-01 register |
-| F1 Custom Saving Target read for goals | PENDING DEPENDENCY (Amzar) | WP08-05 reports |
-| F1/F2 action-execution contracts | PENDING DEPENDENCY (Amzar/Fawwaz) | WP08-05 reports |
+| F1 Custom Saving Target read for goals | **IMPLEMENTED** — `F1SavingsTargetServiceAdapter` reads the real F1 `SavingsService` (zero vs unavailable distinguished; read-only) | Production-readiness programme |
+| F1/F2 action-execution contracts | **IMPLEMENTED** — `F1SavingsActionExecutor` / `F2BudgetActionExecutor` over the real owner services; unsupported operations disclose unavailability | Production-readiness programme |
 | Provider `finish_reason` handling | DEFERRED (D-C, v1) | WP09-01 register |
 | Insight-file retention (`f3_insights.txt`) | RESOLVED — owner decision (2026-12-09): no time-based retention period, no automatic purge; intentional | `contracts/24-decision-register.md` (Decision A; F-C4 closed) |
 | Action Plan retention (`f3_action_plans.txt`) | RESOLVED — owner decision (2026-12-09): no time-based retention, no automatic purge; records and dispatch-response history retained; independent of F-C4 | `contracts/24-decision-register.md` (Decision B) |
-| CR01-11 category→Action mappings | PENDING OWNER DECISION (generation disabled while empty) | WP08-05 corrective report |
+| CR01-11 category→Action mappings | **IMPLEMENTED** — DEC-01 approved (2026-12-09): BPI/SPI/DPPI/SBI generate Drafts (executable categories; DPPI execution discloses STATUS_UNAVAILABLE — no F1 debt-payment executor); FSI/UFAI advisory-only; FGI excluded. CR11 gates preserved | `contracts/24-decision-register.md` (DEC-01) |
+| Draft expiry (R-05) | **IMPLEMENTED** — DEC-02 approved: 30-day Draft expiry, restore + pre-dispatch evaluation, DRAFT→CANCELLED disclosed, key released, ActionID preserved | `contracts/24-decision-register.md` (DEC-02) |
+| One-active-plan-per-key (R-03) | **CONFIRMED** — DEC-03: CR11-H retained as final policy | `contracts/24-decision-register.md` (DEC-03) |
 
 ## 11. Reading next
 

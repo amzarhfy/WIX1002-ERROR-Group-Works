@@ -1,7 +1,7 @@
 # Decision Register — Consolidated Index
 
 **Status:** ACTIVE — navigable decision index
-**Last verified:** 2026-12-09 @ `ae75092`
+**Last verified:** 2026-12-09 @ `eaebd44` (production-readiness sync)
 **Authority note:** this is an **index**, not a replacement for the original authoritative
 decision records. Original registers remain authoritative: `WP09-01_DECISION_REGISTER.md` +
 `WP09-01_R1_CORRECTION_LOG.md` (AI decisions, 2026-12-07), the C-4 contract v1.1 + rulings,
@@ -33,7 +33,7 @@ Statuses are separated deliberately: **Approval** (owner decision evidence) ·
 | D-A | Reply-only ai_log; F3 history separate; rejected audit separate | Approved (Option A) | Implemented | Verified | |
 | D-E | Retention: ai_log 30d, history 30d, rejected 90d | Approved (Option A) | Implemented (purge) | Verified (purge tests) | Design decision — not an unverified implementation claim |
 | D-E-PURGE | Startup automatic purge, safe cleanup | Approved (Option A) | Implemented | Verified | Amzar coordination for `ai_log.txt` purge: **CONFIRMED / EVIDENCED** (owner-confirmed; see §Amzar coordination below) |
-| CR01-11 | Evidence-based trigger → Draft-only Action Plans; confirmation gate | Owner conditions recorded | Implemented (gate + disabled generation) | Verified (spy test) | R-01 mappings empty — generation **disabled** |
+| CR01-11 | Evidence-based trigger → Draft-only Action Plans; confirmation gate | Owner conditions recorded | Implemented (gate + DEC-01 mapping active) | Verified (spy test + DEC-01 tests) | R-01 mappings APPROVED and active (see Production-readiness decisions below) |
 
 ## C-4 shared ID counter
 
@@ -101,17 +101,21 @@ These two no-purge decisions are file-specific and do **not** establish a univer
 retention policy for every Feature 3 file (the 30/30/90-day D-E windows for `ai_log.txt`,
 conversation history, and rejected requests remain in force).
 
+## Production-readiness decisions (owner-approved 2026-12-09 — IMPLEMENTED)
+
+| ID | Decision | Approval | Implementation | Verification | Notes |
+|---|---|---|---|---|---|
+| DEC-01 (R-01) | Category→Action mapping APPROVED and active: BPI→`BUDGET-ADJUST-PROPOSED` (F2), SPI→`SAVINGS-TRANSFER-PROPOSED` (F1), DPPI→`DEBT-PAYMENT-PROPOSED` (F1), SBI→`SPEND-CAP-PROPOSED` (F2); FSI/UFAI→`NO-AUTO-ACTION` (advisory only — no Draft generated); FGI excluded (CR11-E) | Approved (Khairul) | Implemented in `TriggerPolicyEvaluator.mappedActionType` + `ActionPlanTriggerIntegration.draftRequestFor` | `ActionPlanVerificationTest` (eligible categories, advisory-only, mapped Draft end-to-end, CR11-H suppression) | CR11-B/C preserved: Drafts remain unconfirmed; dispatch requires explicit user confirmation. **Approval ≠ executability**: `DEBT-PAYMENT-PROPOSED` has no supported F1 executor and dispatches as `STATUS_UNAVAILABLE` — never simulated |
+| DEC-02 (R-05) | Draft expiry: 30 days after generation; expired DRAFT → CANCELLED with disclosed reason; evaluated during restore and before dispatch; identity key released for recurrence; original ActionID preserved (never consumed/reused) | Approved (Khairul) | Implemented: `DraftExpiryPolicy` (injectable `Clock`), `ActionPlanPersistenceAdapter` restore/dispatch guards, `ActionPlanFileStore.loadAllGeneratedAt` + clock-injectable record timestamps | `ProductionExecutionTest.expiredDraftIsCancelledOnRestoreAndCannotBeDispatched`, `.freshDraftSurvivesRestoreAndDispatchGuardAllowsIt` | Expiry applies to DRAFT only; reviewed plans follow their own lifecycle |
+| DEC-03 (R-03) | One-active-plan-per-key (CR11-H) retained as the final policy — no multi-plan support | Approved (Khairul) | Existing CR11-H unchanged | `ProductionExecutionTest.oneActivePlanPerKeyRemainsEnforced` + trigger-integration suppression test | |
+
 ## Open items (pending owner decision or dependency)
 
 | Item | Type | Where recorded |
 |---|---|---|
-| R-01 category→Action mappings (generation stays disabled while empty) | Owner decision | WP08-05 corrective report §7 |
-| R-03 one-insight-multiple-plans | Owner decision (default one-to-one) | WP08-05 corrective report §7 |
-| R-05 Draft expiry duration | Owner decision (persisted unset) | WP08-05 corrective report §7 |
+
 | WP09-03/WP09-04 formal owner acceptance | Owner decision | WP09 final review is an independent verification, not owner acceptance |
-| F1 Custom Saving Target API | Dependency (Amzar) | WP08-05 dependency register |
-| F1/F2 action-execution contracts | Dependency (Amzar/Fawwaz) | WP08-05 dependency register |
-| F1/F2 production read adapters | Dependency (owners) | WP08-05 dependency register |
+| F1 debt-payment execution (DEBT-PAYMENT-PROPOSED) | Dependency (owner decision): no safe generic F1 debt-payment mutation service exists; dispatch discloses `STATUS_UNAVAILABLE` | Production-readiness programme |
 | D-D Web Search live verification | Dependency (Khairul + Amzar) | WP09-01 register |
-| Live ILMU provider connectivity | Dependency (configuration) | WP08-03 limitations |
-| GUI + application bootstrap | Deferred (G-14 boundary) | WP08-01 gap register |
+| Live ILMU provider connectivity | **RESOLVED (2026-12-09): live HTTPS verification succeeded; F3 live guidance returned ANSWERED (minimal verification, not an integrated campaign)** | WP08-03 limitations superseded |
+| GUI + application bootstrap | **IMPLEMENTED**: JavaFX app (PR #37) wires F1/F2/F3 services via `AppLauncher`; Advisor tab consumes F3 stores; production dispatch flow live in the GUI | WP08-01 gap register superseded |

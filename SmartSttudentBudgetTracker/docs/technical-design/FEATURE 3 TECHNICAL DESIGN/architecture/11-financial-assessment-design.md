@@ -1,7 +1,7 @@
 # Financial Assessment Design — as implemented
 
 **Status:** ACTIVE — current assessment architecture and behaviour
-**Last verified:** 2026-12-09 @ `ae75092` (covered by the 1066-test baseline, including the
+**Last verified:** 2026-12-09 @ `eaebd44` (covered by the 1086-test baseline, including the
 spec §3.9 mandatory scoring tests)
 **Authoritative sources:** `FEATURE_3_FINANCIAL_ASSESSMENT_DESIGN.md` (F3-TD-01, APPROVED —
 design baseline), spec §3/§19/§27, actual source `advisor/domain/assessment/**` and

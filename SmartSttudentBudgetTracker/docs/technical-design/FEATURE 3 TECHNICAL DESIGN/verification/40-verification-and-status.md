@@ -1,9 +1,10 @@
 # Verification and Status
 
 **Status:** ACTIVE — current verified state
-**Last verified:** 2026-12-09 @ `ae75092`
-**Baseline:** **1066 tests / 0 failures / 0 errors / 0 skipped — BUILD SUCCESS** (full Maven
-suite executed at this commit). This baseline proves the tested behaviours work; it does
+**Last verified:** 2026-12-09 @ `eaebd44` (production-readiness sync)
+**Baseline:** **1086 tests / 0 failures / 0 errors / 0 skipped — BUILD SUCCESS** (full Maven
+suite executed at commit `eaebd44`). Historical baselines: 1066 (pre-production-readiness),
+683 (WP09 fresh run). This baseline proves the tested behaviours work; it does
 **not** prove every specification requirement is implemented or owner-accepted — use the
 capability matrix below for that distinction.
 
@@ -57,11 +58,18 @@ capability matrix below for that distinction.
 
 ## 4. Implemented but incompletely verified
 
-- CR01-11 production trigger invocation: verified via spy through the production flow;
-  automatic generation itself is **disabled** (R-01) so the Draft-creation path is exercised
-  only through controlled tests.
-- Goal linked-balance reads and action dispatch: implementation verified with controlled
-  doubles; **real F1/F2 integration unverified** (contracts pending).
+- CR01-11 production trigger invocation: verified via spy through the production flow AND
+  with the DEC-01 mapping active (mapped Draft generation verified end-to-end through the
+  trigger integration).
+- Goal linked-balance reads and action dispatch: now verified against the REAL F1/F2
+  services (`ProductionExecutionTest`: F1 transfer/goal-update over the real
+  `SavingsService` incl. rejection-without-mutation; F2 set/adjust/spend-cap over the real
+  `BudgetPlannerService`; R-05 expiry/cancel-on-restore; R-03 CR11-H; savings-target
+  adapter zero-vs-unavailable). F1/F2 persistence round-trip with restart recovery verified
+  in `Ws02RealF1F2PersistedEvidenceTest`.
+- GUI integration: onboarding savings semantics (goal vs opening allocation) verified by
+  `AppLauncherOnboardingSemanticsTest`; GUI production dispatch flow is implemented but
+  covered structurally (no headless GUI regression yet).
 - Runtime durability/concurrency beyond executed lock/purge unit tests (no multi-process
   runtime evidence).
 
@@ -69,22 +77,23 @@ capability matrix below for that distinction.
 
 | Dependency | Blocks | Owner |
 |---|---|---|
-| F1 Custom Saving Target API | Goal linked-balance verification | Amzar |
-| F1 action-execution contract | F1 dispatch verification | Amzar |
-| F2 action-execution contract | F2 dispatch verification | Fawwaz |
-| F1/F2 production read adapters (where unwired) | Progress/stale-state feeds | Amzar/Fawwaz |
+| F1 debt-payment execution (DEBT-PAYMENT-PROPOSED) | Debt-payment dispatch (currently disclosed `STATUS_UNAVAILABLE`) | Khairul/owner decision |
 | D-D Web Search entitlement | Web Search implementation/verification | Khairul + Amzar |
-| Live ILMU configuration | Live connectivity | Workspace setup |
+| Dedicated headless GUI regression (goal-creation dialog) | GUI-flow verification | future work |
 | WP09-03/WP09-04 formal owner acceptance | Governance (independent verification exists; owner acceptance not evidenced) | Khairul |
 
 ## 6. Not implemented (deliberately)
 
 - Web Search (DR-08) — pending D-D; no surface exists.
-- GUI and GUI-dependent integration — deferred (G-14 milestone boundary).
-- Application bootstrap (`main`) wiring — deferred milestone.
-- Automatic Action Plan generation — **disabled while R-01 mappings are unapproved** (the
-  gate is live; generation creates nothing).
+- Debt-payment action execution — no supported F1 executor; dispatch discloses
+  `STATUS_UNAVAILABLE` (never simulated).
 - Provider `finish_reason` handling — deferred (D-C).
+- Full integrated live testing Scenarios A–J — NOT performed (explicitly excluded from the
+  production-readiness programme; remains a separate future workflow).
+
+**Resolved during the production-readiness programme (previously "not implemented"):**
+GUI + application bootstrap (JavaFX app, PR #37) and automatic Action Plan generation
+(DEC-01 mapping active; Draft-only, CR11-B/C preserved).
 
 ## 7. Owner acceptance status (corrected per owner instructions)
 
@@ -95,6 +104,7 @@ capability matrix below for that distinction.
 | WP08-05 implementation + corrective round | Implemented; verification reported; **final owner acceptance not yet given** |
 | C-4 implementation/closure | **Pending owner acceptance** (contract approved; implementation live) |
 | WP09-03/WP09-04 | Implemented and independently verified with limitations (WP09 final review: PASS WITH ACCEPTED LIMITATIONS, 683-test fresh run). **Formal owner acceptance not evidenced** — Khairul retains final approval/rejection of WP09 closure. |
+| Production-readiness programme (DEC-01/02/03, F1/F2 executors, production dispatch, GAP-001) | Implemented and development-verified (1086/0/0/0 at `eaebd44`); live AI minimally verified (provider round-trip + F3 guidance ANSWERED). **Full integrated live testing NOT performed — no production acceptance claim.** |
 | WP06/WP07 work packages | Completed and verified historically; submitted-for-review status preserved in the historical records |
 
 ## 8. Historical evidence index (the 67 root documents)
