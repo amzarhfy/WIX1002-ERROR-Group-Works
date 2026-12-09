@@ -4,13 +4,15 @@
 
 package com.errorocc8.smartsttudentbudgettracker;
 
+import com.errorocc8.smartsttudentbudgettracker.frontend.AppLauncher;
+
 /**
- *
- * @author HP
+ * Application entry point. Delegates to the frontend bootstrap, which
+ * constructs the Java backend and opens the GUI.
  */
 public class SmartSttudentBudgetTracker {
 
     public static void main(String[] args) {
-        System.out.println("Hello World!");
+        AppLauncher.main(args);
     }
 }
