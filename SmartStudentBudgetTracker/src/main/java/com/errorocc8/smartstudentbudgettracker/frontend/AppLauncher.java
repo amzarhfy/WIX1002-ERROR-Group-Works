@@ -106,6 +106,17 @@ public final class AppLauncher {
         public final AdvisoryFacade advisoryFacade;
         public final GoalManagementService goals;
         public final String startupWarning;
+        private final Runnable budgetPlannerSaver;
+
+        /**
+         * Writes the whole Feature 2 budget plan (categories, periods, limits,
+         * links, alerts, revisions) to its TXT files. Each file is rewritten
+         * atomically; see BudgetPlannerRepository.saveAll for the multi-file
+         * caveat.
+         */
+        public void saveBudgetPlanner() {
+            budgetPlannerSaver.run();
+        }
 
         Backend(OpeningBalanceService ob, AccountBookService ab, TransactionService tx,
                 CategoryService cat, com.errorocc8.smartstudentbudgettracker.store.CategoryStore catStore, RefundService ref, SavingsService sav,
@@ -115,7 +126,8 @@ public final class AppLauncher {
                 QuickAddParser qap, QuickAddService qa, FinancialSummaryService fs,
                 BudgetPlannerService bp, Feature3ApplicationLifecycle lc,
                 AdvisoryFacade facade, GoalManagementService goalService,
-                String warning) {
+                String warning, Runnable budgetPlannerSaver) {
+            this.budgetPlannerSaver = budgetPlannerSaver;
             this.openingBalance = ob;
             this.accountBook = ab;
             this.transactions = tx;
@@ -385,23 +397,36 @@ public final class AppLauncher {
         FinancialSummaryService summary = new FinancialSummaryService(accountBook, savings, adjustments::getAll);
 
         // ---- Feature 2: budget planner ----
-        BudgetCategoryStore bpCategories = new BudgetCategoryStore();
-        BudgetPeriodStore bpPeriods = new BudgetPeriodStore();
-        CategoryBudgetStore bpBudgets = new CategoryBudgetStore();
-        IncomeAllocationStore bpAllocations = new IncomeAllocationStore();
-        CategoryMappingStore bpMappings = new CategoryMappingStore();
-        BudgetAlertStore bpAlerts = new BudgetAlertStore();
-        AlertThresholdStateStore bpThresholdStates = new AlertThresholdStateStore();
-        BudgetRevisionStore bpRevisions = new BudgetRevisionStore();
+        // The service owns its stores; load the persisted TXT files directly
+        // into those same stores so the service sees the saved plan, and
+        // keep the repository so the plan can be written back (see
+        // Backend.saveBudgetPlanner). Previously the files were loaded into
+        // separate stores the service never used, and nothing was saved.
         F2SharedCounterAdapter f2CounterAdapter = new F2SharedCounterAdapter(sharedCounters);
         IdCounterRepository f2Counters = new IdCounterRepository(f2CounterAdapter);
+        F1TransactionReadAdapter f1ReadAdapter = new F1TransactionReadAdapter(transactions, categories);
+        BudgetPlannerService budgetPlanner = new BudgetPlannerService(f2Counters, f1ReadAdapter);
+        BudgetCategoryStore bpCategories = budgetPlanner.getCategories();
+        BudgetPeriodStore bpPeriods = budgetPlanner.getPeriods();
+        CategoryBudgetStore bpBudgets = budgetPlanner.getBudgets();
+        IncomeAllocationStore bpAllocations = budgetPlanner.getAllocations();
+        CategoryMappingStore bpMappings = budgetPlanner.getMappings();
+        BudgetAlertStore bpAlerts = budgetPlanner.getAlerts();
+        AlertThresholdStateStore bpThresholdStates = budgetPlanner.getThresholdStates();
+        BudgetRevisionStore bpRevisions = budgetPlanner.getRevisions();
         BudgetPlannerRepository bpRepository = new BudgetPlannerRepository(dataDir,
                 bpCategories, bpPeriods, bpBudgets, bpAllocations, bpMappings,
                 bpAlerts, bpThresholdStates, bpRevisions, f2Counters);
-        bpRepository.loadAll(bpCategories, bpPeriods, bpBudgets, bpAllocations,
-                bpMappings, bpAlerts, bpThresholdStates, bpRevisions);
-        F1TransactionReadAdapter f1ReadAdapter = new F1TransactionReadAdapter(transactions, categories);
-        BudgetPlannerService budgetPlanner = new BudgetPlannerService(f2Counters, f1ReadAdapter);
+        try {
+            bpRepository.loadAll(bpCategories, bpPeriods, bpBudgets, bpAllocations,
+                    bpMappings, bpAlerts, bpThresholdStates, bpRevisions);
+        } catch (RuntimeException corruptedBudget) {
+            // The repository quarantines the bad file before rethrowing.
+            throw new IOException("Budget plan data could not be loaded: "
+                    + corruptedBudget.getMessage(), corruptedBudget);
+        }
+        Runnable budgetPlannerSaver = () -> bpRepository.saveAll(bpCategories, bpPeriods, bpBudgets,
+                bpAllocations, bpMappings, bpAlerts, bpThresholdStates, bpRevisions);
 
         // ---- Feature 3: advisor lifecycle (composition root wiring) ----
         Feature3ApplicationLifecycle f3Lifecycle = new Feature3ApplicationLifecycle();
@@ -444,7 +469,7 @@ public final class AppLauncher {
                 savings, adjustments, debtAccounts, debtCommitments, debtAllocations,
                 payLater, subscriptions, quickAddParser, quickAdd, summary,
                 budgetPlanner, f3Lifecycle, advisoryFacade, goals,
-                warning.length() == 0 ? null : warning.toString().trim());
+                warning.length() == 0 ? null : warning.toString().trim(), budgetPlannerSaver);
     }
 
     /**

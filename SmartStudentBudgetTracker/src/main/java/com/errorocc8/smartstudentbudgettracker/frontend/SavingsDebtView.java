@@ -1,182 +1,234 @@
 package com.errorocc8.smartstudentbudgettracker.frontend;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 
-import com.errorocc8.smartstudentbudgettracker.model.AdjustmentBucket;
-import com.errorocc8.smartstudentbudgettracker.model.SavingsTarget;
-
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
-import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
+import com.errorocc8.smartstudentbudgettracker.model.AdjustmentBucket;
+import com.errorocc8.smartstudentbudgettracker.model.DebtAccount;
+import com.errorocc8.smartstudentbudgettracker.model.DebtAccountStatus;
+import com.errorocc8.smartstudentbudgettracker.model.DebtCategory;
+import com.errorocc8.smartstudentbudgettracker.model.SavingsTarget;
+
 /**
- * Savings &amp; Debt Management: progress-bar cards for Emergency,
- * Unallocated and each Custom Saving Target, debt accounts with
- * outstanding amounts, and the financial adjustment log. All balances,
- * achievements and arrears come from the backend.
+ * Savings &amp; Debt: savings totals, goal progress cards, debt accounts and
+ * the balance-correction (adjustment) log. All balances, achievement
+ * percentages and remaining amounts come from the backend services.
  */
 public class SavingsDebtView extends VBox {
 
     private final AppLauncher.Backend backend;
     private final BudgetTrackerApp app;
-    private final VBox targetCards = new VBox(10);
-    private final VBox debtCards = new VBox(10);
-    private final VBox adjustmentCards = new VBox(8);
 
     public SavingsDebtView(AppLauncher.Backend backend, BudgetTrackerApp app) {
         this.backend = backend;
         this.app = app;
-        setSpacing(14);
-        setPadding(new Insets(16, 20, 16, 20));
-
-        Label savingsHeader = new Label("SAVINGS TARGETS");
-        savingsHeader.getStyleClass().add("section-header");
-        targetCards.setFillWidth(true);
-
-        Label debtHeader = new Label("DEBT ACCOUNTS");
-        debtHeader.getStyleClass().add("section-header");
-        debtCards.setFillWidth(true);
-
-        Label adjustmentHeader = new Label("ADJUSTMENT LOG");
-        adjustmentHeader.getStyleClass().add("section-header");
-        adjustmentCards.setFillWidth(true);
-
-        ScrollPane scroll = new ScrollPane(new VBox(12,
-                savingsHeader, targetCards,
-                debtHeader, debtCards,
-                adjustmentHeader, adjustmentCards));
-        scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        VBox.setVgrow(scroll, Priority.ALWAYS);
-
-        HBox toolbar = new HBox(8);
-        toolbar.setAlignment(Pos.CENTER_LEFT);
-        Button newTarget = new Button("+ Target");
-        newTarget.setOnAction(event -> showNewTargetDialog());
-        Button adjust = new Button("Adjust");
-        adjust.getStyleClass().add("button-secondary");
-        adjust.setOnAction(event -> showAdjustDialog(backend, app));
-        Button newDebt = new Button("+ Debt");
-        newDebt.getStyleClass().add("button-secondary");
-        newDebt.setOnAction(event -> showNewDebtDialog());
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        toolbar.getChildren().addAll(newTarget, newDebt, spacer, adjust);
-
-        getChildren().addAll(toolbar, scroll);
+        getStyleClass().add("page");
     }
 
     /** Reloads savings progress, debt accounts and adjustments from the backend. */
     public void refresh() {
         try {
-            renderSavings();
-            renderDebt();
-            renderAdjustments();
+            Button newTarget = Fx.primary("New savings goal", Icons.PLUS);
+            newTarget.setOnAction(event -> showNewTargetDialog());
+            Button newDebt = Fx.secondary("Add debt", null);
+            newDebt.setOnAction(event -> showNewDebtDialog());
+            Button adjust = Fx.secondary("Correct a balance", null);
+            adjust.setOnAction(event -> showAdjustDialog(backend, app));
+
+            getChildren().setAll(Fx.pageHeader("Savings & debt",
+                    "What you've set aside, what you owe, and corrections to your balances.",
+                    adjust, newDebt, newTarget));
+
+            VBox total = Fx.statCard(Icons.JAR, "good", "Total savings",
+                    Fx.myr(backend.savings.getTotalActualSavings()), "Everything you've saved so far");
+            VBox emergency = Fx.statCard(Icons.SHIELD, "accent", "Emergency fund",
+                    Fx.myr(backend.savings.getEmergencyBalance()), "For unexpected costs");
+            VBox other = Fx.statCard(Icons.WALLET, "warn", "Not yet assigned",
+                    Fx.myr(backend.savings.getUnallocatedBalance()), "Savings not linked to a goal");
+            HBox stats = new HBox(20, total, emergency, other);
+            for (var node : stats.getChildren()) {
+                HBox.setHgrow(node, Priority.ALWAYS);
+                ((VBox) node).setMaxWidth(Double.MAX_VALUE);
+                ((VBox) node).setPrefWidth(10);
+            }
+
+            VBox goals = buildGoals();
+            VBox debts = buildDebts();
+            HBox.setHgrow(goals, Priority.ALWAYS);
+            HBox.setHgrow(debts, Priority.ALWAYS);
+            goals.setPrefWidth(10);
+            debts.setPrefWidth(10);
+            HBox columns = new HBox(20, goals, debts);
+
+            getChildren().addAll(stats, columns, buildAdjustments());
         } catch (Exception failure) {
             Fx.showError("Savings and debt data could not be loaded.", failure);
         }
     }
 
     // ------------------------------------------------------------------
-    // Savings
+    // Savings goals
     // ------------------------------------------------------------------
 
-    private void renderSavings() {
-        targetCards.getChildren().clear();
-        BigDecimal emergency = backend.savings.getEmergencyBalance();
-        BigDecimal unallocated = backend.savings.getUnallocatedBalance();
-        BigDecimal total = backend.savings.getTotalActualSavings();
-
-        targetCards.getChildren().add(
-                progressCard("\uD83D\uDEA8", "Emergency Savings", emergency, total.signum() == 0
-                        ? BigDecimal.ZERO : emergency, true));
-        targetCards.getChildren().add(
-                progressCard("\uD83D\uDCB0", "Unallocated Savings", unallocated, unallocated, true));
-
-        SavingsTarget[] targets = backend.savings.getTargets();
-        for (SavingsTarget target : targets) {
+    private VBox buildGoals() {
+        VBox card = Fx.card(Fx.cardHeader("Savings goals", "Progress toward the things you're saving for.", null));
+        int shown = 0;
+        for (SavingsTarget target : backend.savings.getTargets()) {
             if (!target.active()) {
                 continue;
             }
             BigDecimal balance = backend.savings.getTargetBalance(target.id());
-            targetCards.getChildren().add(progressCard(
-                    "\uD83C\uDFAF", target.name(), balance, target.targetAmount(), false));
-            Label achievement = new Label("Achievement: "
-                    + backend.savings.getTargetAchievementPercent(target.id())
-                            .setScale(1, java.math.RoundingMode.HALF_UP) + "%  ·  Remaining: "
-                    + Fx.myr(backend.savings.getTargetRemaining(target.id())));
-            achievement.getStyleClass().add("tx-meta");
-            achievement.setPadding(new Insets(-6, 0, 0, 4));
-            targetCards.getChildren().add(achievement);
+            BigDecimal percent = backend.savings.getTargetAchievementPercent(target.id());
+            BigDecimal remaining = backend.savings.getTargetRemaining(target.id());
+
+            Label name = Fx.label(target.name(), "tx-description");
+            Label pct = Fx.pill(percent.setScale(0, RoundingMode.HALF_UP) + "%",
+                    percent.compareTo(new BigDecimal("100")) >= 0 ? "good" : "accent");
+            HBox top = new HBox(12, Fx.categoryTile(target.name()), name, Fx.grow(), pct);
+            top.setAlignment(Pos.CENTER_LEFT);
+            Label amounts = Fx.label(Fx.myr(balance) + " of " + Fx.myr(target.targetAmount()), "tx-meta");
+            Label left = Fx.label(remaining.signum() <= 0 ? "Goal reached!" : Fx.myr(remaining) + " to go",
+                    "tx-meta");
+            HBox bottom = new HBox(amounts, Fx.grow(), left);
+            VBox goal = new VBox(10, top, Fx.progress(percent.doubleValue() / 100.0, "good"), bottom);
+            goal.getStyleClass().add("tx-row");
+            goal.setStyle("-fx-padding: 12;");
+            if (shown > 0) {
+                card.getChildren().add(Fx.divider());
+            }
+            card.getChildren().add(goal);
+            shown++;
         }
-    }
-
-    /** One progress-bar card: icon, name, balance and RM target, styled bar. */
-    private VBox progressCard(String icon, String title, BigDecimal balance,
-            BigDecimal targetOrBalance, boolean blueBar) {
-        Label iconLabel = new Label(icon);
-        iconLabel.getStyleClass().add("tx-icon-circle");
-        HBox iconBox = new HBox(iconLabel);
-        iconBox.setAlignment(Pos.CENTER);
-
-        Label name = new Label(title);
-        name.getStyleClass().add("tx-description");
-
-        ProgressBar bar = new ProgressBar(determineProgress(balance, targetOrBalance));
-        bar.setMaxWidth(Double.MAX_VALUE);
-        if (blueBar) {
-            bar.getStyleClass().add("progress-bar-blue");
+        if (shown == 0) {
+            Button create = Fx.primary("Create a goal", Icons.PLUS);
+            create.setOnAction(event -> showNewTargetDialog());
+            card.getChildren().add(Fx.emptyState(Icons.JAR, "No savings goals yet",
+                    "Pick something you want — a laptop, a trip, a safety cushion — and track how close you are.",
+                    create));
         }
-
-        Label amounts = new Label(Fx.myr(balance)
-                + (blueBar ? "" : "  of  " + Fx.myr(targetOrBalance)));
-        amounts.getStyleClass().add("tx-meta");
-
-        VBox textColumn = new VBox(4, name, bar, amounts);
-        HBox.setHgrow(textColumn, Priority.ALWAYS);
-
-        HBox row = new HBox(12, iconBox, textColumn);
-        row.setAlignment(Pos.CENTER_LEFT);
-        VBox card = new VBox(row);
-        card.getStyleClass().add("tx-card");
         return card;
-    }
-
-    private double determineProgress(BigDecimal balance, BigDecimal target) {
-        if (target == null || target.signum() <= 0) {
-            return 0;
-        }
-        double ratio = balance.doubleValue() / target.doubleValue();
-        return Math.max(0, Math.min(1, ratio));
     }
 
     private void showNewTargetDialog() {
         TextField name = new TextField();
-        name.setPromptText("e.g. New Laptop");
+        name.setPromptText("e.g. New laptop");
         TextField amount = new TextField();
         amount.setPromptText("0.00");
-        if (!Fx.form("New Saving Target")
-                .add(Fx.field("Target name", name))
-                .add(Fx.field("Target amount (RM)", amount))
+        if (!Fx.form("New savings goal", "Create goal")
+                .add(Fx.field("What are you saving for?", name))
+                .add(Fx.field("Goal amount (RM)", amount))
                 .show()) {
             return;
         }
         try {
-            backend.savings.createTarget(name.getText().trim(),
-                    Fx.parseAmount(amount.getText()));
+            backend.savings.createTarget(name.getText().trim(), Fx.parseAmount(amount.getText()));
             app.refreshAll();
+        } catch (NumberFormatException bad) {
+            Fx.showError("Please enter the goal amount as a number, e.g. 1500.00.", bad);
         } catch (Exception failure) {
-            Fx.showError("The saving target could not be created: " + failure.getMessage(), failure);
+            Fx.showError("The savings goal could not be created: " + failure.getMessage(), failure);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Debt
+    // ------------------------------------------------------------------
+
+    private VBox buildDebts() {
+        VBox card = Fx.card(Fx.cardHeader("Debts", "Loans and money you owe, with what's still outstanding.", null));
+        DebtAccount[] accounts = backend.debtAccounts.getAll();
+        if (accounts.length == 0) {
+            Button add = Fx.secondary("Add a debt", Icons.PLUS);
+            add.setOnAction(event -> showNewDebtDialog());
+            card.getChildren().add(Fx.emptyState(Icons.CARD, "No debts recorded",
+                    "If you have a study loan, credit card or pay-later plan, add it here to keep an eye on it.",
+                    add));
+            return card;
+        }
+        for (DebtAccount account : accounts) {
+            Label name = Fx.label(account.accountName(), "tx-description");
+            Label category = Fx.label(Fx.pretty(account.category()), "tx-meta");
+            VBox text = new VBox(2, name, category);
+            Label status = Fx.pill(Fx.pretty(account.status()),
+                    account.status() == DebtAccountStatus.OPEN ? "warn" : "neutral");
+            VBox amount = new VBox(2, Fx.label(Fx.myr(account.currentOutstanding()), "amount-out"),
+                    Fx.label("outstanding", "text-faint"));
+            amount.setAlignment(Pos.CENTER_RIGHT);
+            Button update = Fx.iconButton(Icons.PENCIL, "Update outstanding amount", false);
+            update.setOnAction(event -> showUpdateOutstandingDialog(account));
+            HBox row = new HBox(12, Fx.iconTile(Icons.CARD, "warn"), text, Fx.grow(), status, amount, update);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.getStyleClass().add("tx-row");
+            card.getChildren().add(row);
+        }
+        return card;
+    }
+
+    private void showNewDebtDialog() {
+        ComboBox<String> categoryBox = new ComboBox<>();
+        for (DebtCategory category : DebtCategory.values()) {
+            categoryBox.getItems().add(Fx.pretty(category));
+        }
+        categoryBox.getSelectionModel().selectFirst();
+        TextField name = new TextField();
+        name.setPromptText("e.g. PTPTN study loan");
+        TextField outstanding = new TextField();
+        outstanding.setPromptText("0.00");
+
+        if (!Fx.form("Add a debt", "Add debt")
+                .add(Fx.field("Type of debt", categoryBox))
+                .add(Fx.field("Name", name))
+                .add(Fx.field("Amount still owed (RM)", outstanding))
+                .show()) {
+            return;
+        }
+        try {
+            backend.debtAccounts.create(
+                    DebtCategory.values()[categoryBox.getSelectionModel().getSelectedIndex()],
+                    name.getText().trim(), null,
+                    Fx.parseAmount(outstanding.getText()), "initial entry",
+                    LocalDate.now());
+            app.refreshAll();
+        } catch (NumberFormatException bad) {
+            Fx.showError("Please enter the amount as a number, e.g. 4800.00.", bad);
+        } catch (Exception failure) {
+            Fx.showError("The debt could not be added: " + failure.getMessage(), failure);
+        }
+    }
+
+    private void showUpdateOutstandingDialog(DebtAccount account) {
+        TextField amount = new TextField(account.currentOutstanding().toPlainString());
+        TextField context = new TextField();
+        context.setPromptText("e.g. checked against my latest statement");
+        if (!Fx.form("Update " + account.accountName(), "Update")
+                .add(Fx.field("Amount still owed (RM)", amount))
+                .add(Fx.field("Where does this number come from?", context))
+                .show()) {
+            return;
+        }
+        try {
+            if (!Fx.confirm("Set the outstanding amount for " + account.accountName()
+                    + " to RM " + amount.getText().trim() + "?", "Update debt?")) {
+                return;
+            }
+            backend.debtAccounts.updateOutstanding(account.id(),
+                    Fx.parseAmount(amount.getText()), context.getText().trim(), true,
+                    LocalDate.now());
+            app.refreshAll();
+        } catch (NumberFormatException bad) {
+            Fx.showError("Please enter the amount as a number, e.g. 4500.00.", bad);
+        } catch (Exception failure) {
+            Fx.showError("The outstanding amount was not updated: " + failure.getMessage(), failure);
         }
     }
 
@@ -184,51 +236,57 @@ public class SavingsDebtView extends VBox {
     // Adjustments
     // ------------------------------------------------------------------
 
-    private void renderAdjustments() {
-        adjustmentCards.getChildren().clear();
+    private VBox buildAdjustments() {
+        VBox card = Fx.card(Fx.cardHeader("Balance corrections",
+                "A record of every time a balance was corrected to match reality. History is never rewritten.",
+                null));
         var adjustments = backend.adjustments.getAll();
         if (adjustments.length == 0) {
-            Label empty = new Label("No adjustments recorded.");
-            empty.getStyleClass().add("empty-state");
-            adjustmentCards.getChildren().add(empty);
-            return;
+            card.getChildren().add(Fx.label("No corrections yet. Use \"Correct a balance\" if your cash or "
+                    + "savings in the app don't match what you really have.", "text-muted"));
+            return card;
         }
-        for (var adjustment : adjustments) {
-            Label title = new Label(adjustment.date() + " — " + adjustment.reason());
-            title.getStyleClass().add("tx-description");
-            VBox card = new VBox(2, title);
-            card.getStyleClass().add("tx-card");
-            adjustmentCards.getChildren().add(card);
+        for (int i = adjustments.length - 1; i >= 0; i--) {
+            var adjustment = adjustments[i];
+            HBox row = new HBox(12, Fx.label(Fx.DAY.format(adjustment.date()), "tx-meta"),
+                    Fx.label(adjustment.reason(), "tx-description"));
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.getStyleClass().add("tx-row");
+            card.getChildren().add(row);
         }
+        return card;
     }
 
     /** Financial Adjustment form: cash or savings buckets, backend-validated. */
     static void showAdjustDialog(AppLauncher.Backend backend, BudgetTrackerApp app) {
         ComboBox<String> bucketBox = new ComboBox<>();
-        bucketBox.getItems().addAll("Available Balance", "Savings");
+        bucketBox.getItems().addAll("Available balance (spending money)", "Savings (not yet assigned)");
         bucketBox.getSelectionModel().selectFirst();
         TextField amount = new TextField();
         amount.setPromptText("e.g. 50.00 or -20.00");
         TextField reason = new TextField();
-        reason.setPromptText("e.g. Counted cash on hand");
+        reason.setPromptText("e.g. Counted my cash");
 
-        if (!Fx.form("Financial Adjustment")
-                .addNote("Corrections to the current financial position. "
-                        + "Recorded on today's date; history is not rewritten.")
-                .add(Fx.field("Bucket", bucketBox))
-                .add(Fx.field("Amount (negative reduces)", amount))
+        if (!Fx.form("Correct a balance", "Review correction")
+                .addNote("Use this when the app's number doesn't match reality. It's recorded with "
+                        + "today's date; past transactions are not changed.")
+                .add(Fx.field("Which balance?", bucketBox))
+                .add(Fx.field("Change by (RM)", amount, "Positive adds money, negative (e.g. -20.00) removes it."))
                 .add(Fx.field("Reason", reason))
                 .show()) {
             return;
         }
         try {
             BigDecimal delta = new BigDecimal(amount.getText().trim().replace(",", ""));
-            boolean confirmed = Fx.warn("Apply adjustment of " + delta.toPlainString()
-                    + " RM to " + bucketBox.getValue() + "?", "Confirm Adjustment");
+            boolean available = bucketBox.getSelectionModel().getSelectedIndex() == 0;
+            boolean confirmed = Fx.warn((delta.signum() >= 0 ? "Add " : "Remove ")
+                    + Fx.myr(delta.abs()) + (delta.signum() >= 0 ? " to " : " from ")
+                    + (available ? "your available balance" : "your unassigned savings")
+                    + "?", "Confirm correction");
             if (!confirmed) {
                 return;
             }
-            if ("Available Balance".equals(bucketBox.getValue())) {
+            if (available) {
                 backend.adjustments.adjustAvailable(delta, reason.getText().trim(),
                         null, LocalDate.now(), backend.transactions.getAll(), true);
             } else {
@@ -239,107 +297,10 @@ public class SavingsDebtView extends VBox {
                         reason.getText().trim(), null, LocalDate.now(), true);
             }
             app.refreshAll();
+        } catch (NumberFormatException bad) {
+            Fx.showError("Please enter the change as a number, e.g. 50.00 or -20.00.", bad);
         } catch (Exception failure) {
-            Fx.showError("The adjustment was not applied: " + failure.getMessage(), failure);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Debt
-    // ------------------------------------------------------------------
-
-    private void renderDebt() {
-        debtCards.getChildren().clear();
-        var accounts = backend.debtAccounts.getAll();
-        if (accounts.length == 0) {
-            Label empty = new Label("No debt accounts. Tap + Debt to add one.");
-            empty.getStyleClass().add("empty-state");
-            debtCards.getChildren().add(empty);
-            return;
-        }
-        for (var account : accounts) {
-            debtCards.getChildren().add(debtCard(account));
-        }
-    }
-
-    private VBox debtCard(com.errorocc8.smartstudentbudgettracker.model.DebtAccount account) {
-        Label name = new Label(account.accountName());
-        name.getStyleClass().add("tx-description");
-
-        Label category = new Label(account.category() + " · " + account.status());
-        category.getStyleClass().add("tx-meta");
-
-        Label outstanding = new Label(Fx.myr(account.currentOutstanding()));
-        outstanding.getStyleClass().add("amount-out");
-
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-
-        Button update = new Button("Update");
-        update.getStyleClass().add("link-button");
-        update.setOnAction(event -> showUpdateOutstandingDialog(account));
-
-        HBox row = new HBox(12, name, category, spacer, outstanding, update);
-        row.setAlignment(Pos.CENTER_LEFT);
-        VBox card = new VBox(row);
-        card.getStyleClass().add("tx-card");
-        return card;
-    }
-
-    private void showNewDebtDialog() {
-        ComboBox<String> categoryBox = new ComboBox<>();
-        for (com.errorocc8.smartstudentbudgettracker.model.DebtCategory category
-                : com.errorocc8.smartstudentbudgettracker.model.DebtCategory.values()) {
-            categoryBox.getItems().add(category.name());
-        }
-        categoryBox.getSelectionModel().selectFirst();
-        TextField name = new TextField();
-        name.setPromptText("e.g. PTPTN");
-        TextField outstanding = new TextField();
-        outstanding.setPromptText("0.00");
-
-        if (!Fx.form("New Debt Account")
-                .add(Fx.field("Category", categoryBox))
-                .add(Fx.field("Account name", name))
-                .add(Fx.field("Outstanding (RM)", outstanding))
-                .show()) {
-            return;
-        }
-        try {
-            backend.debtAccounts.create(
-                    com.errorocc8.smartstudentbudgettracker.model.DebtCategory
-                            .valueOf(String.valueOf(categoryBox.getValue())),
-                    name.getText().trim(), null,
-                    Fx.parseAmount(outstanding.getText()), "initial entry",
-                    LocalDate.now());
-            app.refreshAll();
-        } catch (Exception failure) {
-            Fx.showError("The debt account could not be created: " + failure.getMessage(), failure);
-        }
-    }
-
-    private void showUpdateOutstandingDialog(
-            com.errorocc8.smartstudentbudgettracker.model.DebtAccount account) {
-        TextField amount = new TextField(account.currentOutstanding().toPlainString());
-        TextField context = new TextField();
-        context.setPromptText("e.g. verified against statement");
-        if (!Fx.form("Update Outstanding — " + account.accountName())
-                .add(Fx.field("New outstanding (RM)", amount))
-                .add(Fx.field("Verification context", context))
-                .show()) {
-            return;
-        }
-        try {
-            if (!Fx.confirm("Update outstanding debt for " + account.accountName()
-                    + " to " + amount.getText().trim() + " RM?", "Confirm Update")) {
-                return;
-            }
-            backend.debtAccounts.updateOutstanding(account.id(),
-                    Fx.parseAmount(amount.getText()), context.getText().trim(), true,
-                    LocalDate.now());
-            app.refreshAll();
-        } catch (Exception failure) {
-            Fx.showError("The outstanding debt was not updated: " + failure.getMessage(), failure);
+            Fx.showError("The correction was not applied: " + failure.getMessage(), failure);
         }
     }
 }
