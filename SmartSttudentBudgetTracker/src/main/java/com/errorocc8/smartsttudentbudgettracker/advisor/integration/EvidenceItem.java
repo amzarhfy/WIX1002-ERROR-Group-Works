@@ -19,8 +19,8 @@ import java.time.YearMonth;
  * @param provenance owner, entity type, entity id, revision id and
  *        lifecycle status at capture; entity fields may be null when the
  *        source boundary exposes no identity for this item
- * @param period the single F2 budget period (as {@code YearMonth}) this
- *        item was retrieved for; null for non-period-scoped families
+ * @param period the single F2 budget period or F1 month (as {@code YearMonth})
+ *        this item was retrieved for; null for non-period-scoped families
  * @param payload the typed fact
  */
 public record EvidenceItem(
@@ -49,11 +49,11 @@ public record EvidenceItem(
                     + "non-available items must disclose their reason via "
                     + "NoPayload.");
         }
-        if (period == null && family.isF2PeriodScoped()) {
+        if (period == null && family.requiresItemPeriod()) {
             throw new IllegalArgumentException(
                     "Period-scoped families require a non-null period.");
         }
-        if (period != null && !family.isF2PeriodScoped()) {
+        if (period != null && !family.requiresItemPeriod()) {
             throw new IllegalArgumentException(
                     "Non-period-scoped families must not carry a period.");
         }
@@ -63,6 +63,9 @@ public record EvidenceItem(
      * B-01: each family accepts exactly its own factual payload type (or
      * {@link EvidencePayload.NoPayload} for any family when evidence is
      * unavailable). Every mismatched combination is rejected.
+     * {@code F1_DEBT_COMMITMENTS} deliberately has no factual payload while
+     * Feature 1 lacks an authoritative frequency vocabulary; it only travels
+     * as non-available evidence with {@link EvidencePayload.NoPayload}.
      */
     private static void validatePayloadMatchesFamily(EvidenceFamily family,
             EvidencePayload payload) {
@@ -84,6 +87,23 @@ public record EvidenceItem(
                 payload instanceof EvidencePayload.CategoryMappingPayload;
             case BUDGET_ALERTS ->
                 payload instanceof EvidencePayload.AlertPayload;
+            case F1_TRANSACTIONS ->
+                payload instanceof EvidencePayload.F1TransactionPayload;
+            case F1_PERIOD_SUMMARY ->
+                payload instanceof EvidencePayload.F1PeriodSummaryPayload;
+            case F1_AVAILABLE_BALANCE ->
+                payload instanceof EvidencePayload.F1AvailableBalancePayload;
+            case F1_SAVINGS ->
+                payload instanceof EvidencePayload.F1SavingsPayload;
+            case F1_DEBT_ACCOUNTS ->
+                payload instanceof EvidencePayload.F1DebtAccountPayload;
+            case F1_DEBT_COMMITMENTS -> false;
+            case F1_DEBT_PAYMENT_ALLOCATIONS ->
+                payload instanceof EvidencePayload.F1DebtPaymentAllocationPayload;
+            case F1_PAYLATER_INSTALLMENTS ->
+                payload instanceof EvidencePayload.F1PayLaterInstallmentPayload;
+            case F1_SUBSCRIPTIONS ->
+                payload instanceof EvidencePayload.F1SubscriptionPayload;
         };
         if (!matches) {
             throw new IllegalArgumentException(

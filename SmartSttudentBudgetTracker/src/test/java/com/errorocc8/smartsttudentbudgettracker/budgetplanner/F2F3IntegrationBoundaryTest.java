@@ -1,4 +1,5 @@
 package com.errorocc8.smartsttudentbudgettracker.budgetplanner;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.integration.DefaultF2ReadAdapter;
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.integration.F2ReadAdapter;
@@ -57,6 +58,12 @@ class F2F3IntegrationBoundaryTest {
     }
 
     private Fixture fixture() {
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         BudgetPlannerService s = new BudgetPlannerService(
                 new IdCounterRepository(tempDir.resolve("id_counters.txt")), new EmptyF1());
         DefaultF2ReadAdapter adapter = new DefaultF2ReadAdapter(s);

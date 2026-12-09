@@ -209,17 +209,20 @@ public class AIHelper {
         throw new AIServiceException("The AI service response contained an unterminated reply.");
     }
 
-    private void logReply(String reply) throws AIServiceException {
-        String logEntry = "[" + Instant.now() + "]\n" + reply + System.lineSeparator() + System.lineSeparator();
+    private void logReply(String reply) throws AILoggingException {
         try {
-            Path parent = logPath.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.writeString(logPath, logEntry, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+            AILogFileLock.withExclusiveLock(logPath, () -> {
+                String logEntry = "[" + Instant.now() + "]\n" + reply
+                        + System.lineSeparator() + System.lineSeparator();
+                Path parent = logPath.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                Files.writeString(logPath, logEntry, StandardCharsets.UTF_8,
+                        StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+            });
         } catch (IOException exception) {
-            throw new AIServiceException("The AI reply could not be saved, so it cannot be displayed.", exception);
+            throw new AILoggingException("The AI reply could not be saved, so it cannot be displayed.", exception);
         }
     }
 

@@ -6,6 +6,7 @@ import com.errorocc8.smartsttudentbudgettracker.advisor.domain.assessment.MnriRe
 import com.errorocc8.smartsttudentbudgettracker.advisor.domain.assessment.SourceReference;
 import com.errorocc8.smartsttudentbudgettracker.advisor.domain.common.AvailabilityStatus;
 import com.errorocc8.smartsttudentbudgettracker.advisor.domain.common.IndicatorCode;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.array.AssessmentSnapshotStore;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.PersistenceFormatException;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.TxtRecordCodec;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.AssessmentSnapshot;
@@ -49,8 +50,7 @@ public final class AssessmentSnapshotRepository {
     /** Structural bound: 14 evidence fields per snapshot (§ layout). */
     private static final int EVIDENCE_FIELD_COUNT = 14;
 
-    private AssessmentSnapshot[] snapshots;
-    private int snapshotCount;
+    private AssessmentSnapshotStore store;
     private final Path filePath;
 
     /**
@@ -72,14 +72,13 @@ public final class AssessmentSnapshotRepository {
         }
     }
 
-    /** Creates a repository bound to the given file. */
+    /** Creates a repository bound to the given file, backed by {@link AssessmentSnapshotStore}. */
     public AssessmentSnapshotRepository(Path filePath, int initialCapacity) {
         if (filePath == null) {
             throw new IllegalArgumentException("filePath is required.");
         }
         this.filePath = filePath;
-        this.snapshots = new AssessmentSnapshot[Math.max(1, initialCapacity)];
-        this.snapshotCount = 0;
+        this.store = new AssessmentSnapshotStore(Math.max(1, initialCapacity));
     }
 
     public Path getFilePath() {
@@ -87,40 +86,22 @@ public final class AssessmentSnapshotRepository {
     }
 
     public int getSnapshotCount() {
-        return snapshotCount;
+        return store.size();
     }
 
     /** @return a defensive copy of the snapshots in append order */
     public AssessmentSnapshot[] getAll() {
-        AssessmentSnapshot[] copy = new AssessmentSnapshot[snapshotCount];
-        System.arraycopy(snapshots, 0, copy, 0, snapshotCount);
-        return copy;
+        return store.getAll();
     }
 
     /** Finds a snapshot by SnapshotID (linear search). */
     public AssessmentSnapshot findBySnapshotId(String snapshotId) {
-        if (snapshotId == null) {
-            return null;
-        }
-        for (int i = 0; i < snapshotCount; i++) {
-            if (snapshots[i].getSnapshotId().equals(snapshotId)) {
-                return snapshots[i];
-            }
-        }
-        return null;
+        return store.findBySnapshotId(snapshotId);
     }
 
     /** @return the position of the snapshot with the given ID, or -1 */
     public int indexOfSnapshotId(String snapshotId) {
-        if (snapshotId == null) {
-            return -1;
-        }
-        for (int i = 0; i < snapshotCount; i++) {
-            if (snapshots[i].getSnapshotId().equals(snapshotId)) {
-                return i;
-            }
-        }
-        return -1;
+        return store.indexOfSnapshotId(snapshotId);
     }
 
     /**
@@ -131,33 +112,15 @@ public final class AssessmentSnapshotRepository {
         if (snapshot == null) {
             throw new IllegalArgumentException("snapshot must not be null.");
         }
-        if (findBySnapshotId(snapshot.getSnapshotId()) != null) {
+        if (store.findBySnapshotId(snapshot.getSnapshotId()) != null) {
             throw new IllegalArgumentException("Duplicate SnapshotID.");
         }
-        if (snapshotCount == snapshots.length) {
-            grow();
-        }
-        snapshots[snapshotCount] = snapshot;
-        snapshotCount++;
+        store.append(snapshot);
     }
 
     /** Replaces the snapshot at the position with the approved replacement. */
     public void replace(int index, AssessmentSnapshot replacement) {
-        if (index < 0 || index >= snapshotCount) {
-            throw new IndexOutOfBoundsException(
-                    "Index " + index + " is outside 0.." + (snapshotCount - 1) + ".");
-        }
-        if (!snapshots[index].getSnapshotId().equals(replacement.getSnapshotId())) {
-            throw new IllegalArgumentException("Replacement must carry the same SnapshotID.");
-        }
-        snapshots[index] = replacement;
-    }
-
-    private void grow() {
-        long candidate = (long) snapshots.length + ((long) snapshots.length >> 1) + 1L;
-        AssessmentSnapshot[] grown = new AssessmentSnapshot[(int) candidate];
-        System.arraycopy(snapshots, 0, grown, 0, snapshotCount);
-        snapshots = grown;
+        store.replace(index, replacement);
     }
 
     /** Replaces the in-memory register with the candidate array (publication). */
@@ -165,9 +128,22 @@ public final class AssessmentSnapshotRepository {
         if (candidateSnapshots == null) {
             throw new IllegalArgumentException("candidateSnapshots must not be null.");
         }
-        this.snapshots = new AssessmentSnapshot[Math.max(1, candidateSnapshots.length)];
-        System.arraycopy(candidateSnapshots, 0, this.snapshots, 0, candidateSnapshots.length);
-        this.snapshotCount = candidateSnapshots.length;
+        AssessmentSnapshotStore replacement =
+                new AssessmentSnapshotStore(Math.max(1, candidateSnapshots.length));
+        for (int i = 0; i < candidateSnapshots.length; i++) {
+            AssessmentSnapshot candidate = candidateSnapshots[i];
+            if (candidate == null) {
+                throw new IllegalArgumentException(
+                        "candidateSnapshots must not contain null entries.");
+            }
+            if (replacement.findBySnapshotId(candidate.getSnapshotId()) != null) {
+                throw new IllegalArgumentException(
+                        "Duplicate SnapshotID in candidateSnapshots: "
+                                + candidate.getSnapshotId() + ".");
+            }
+            replacement.append(candidate);
+        }
+        this.store = replacement;
     }
 
     /**
@@ -201,10 +177,11 @@ public final class AssessmentSnapshotRepository {
 
     /** Persists every snapshot: header plus one encoded record per entry. */
     public void persistAll() throws IOException {
-        String[] lines = new String[snapshotCount + 1];
+        AssessmentSnapshot[] all = store.getAll();
+        String[] lines = new String[all.length + 1];
         lines[0] = TxtRecordCodec.encodeHeader(ENTITY_NAME, SCHEMA_VERSION);
-        for (int i = 0; i < snapshotCount; i++) {
-            lines[i + 1] = encodeRecord(snapshots[i]);
+        for (int i = 0; i < all.length; i++) {
+            lines[i + 1] = encodeRecord(all[i]);
         }
         TxtRecordCodec.writeLines(filePath, lines);
     }

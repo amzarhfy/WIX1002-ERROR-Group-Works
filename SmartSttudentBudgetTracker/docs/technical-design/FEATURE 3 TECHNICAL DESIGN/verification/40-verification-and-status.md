@@ -1,0 +1,114 @@
+# Verification and Status
+
+**Status:** ACTIVE — current verified state
+**Last verified:** 2026-12-09 @ `ae75092`
+**Baseline:** **1066 tests / 0 failures / 0 errors / 0 skipped — BUILD SUCCESS** (full Maven
+suite executed at this commit). This baseline proves the tested behaviours work; it does
+**not** prove every specification requirement is implemented or owner-accepted — use the
+capability matrix below for that distinction.
+
+---
+
+## 1. Verification strategy
+
+- Layered tests mirror the production packages (74 test classes): unit (mapper/scoring
+  boundaries), focused verification suites per subsystem, and end-to-end lifecycle tests
+  through the production composition.
+- Mandatory scoring tests (spec §3.9): boundary/extreme/monotonicity/missing-data suites over
+  `ScoringFunctions`.
+- Detection quality (spec §4.7): curated SG-12 corpus with approved thresholds.
+- Deterministic external boundaries: local HTTP server for AI transport; fixed clocks and
+  temp-dir stores for persistence; no live provider calls in automated tests.
+- A passing suite is necessary evidence, never acceptance — see §7.
+
+## 2. Test organisation
+
+| Area | Suites (examples) |
+|---|---|
+| Application/assembly | `Wp0604EvidenceAssemblyTest` (36), `Wp0605AdvisoryFacadeTest`, composition/lifecycle suites (`Wp0702/03`, `Wp0904B`), `G03InsightIntegrationTest`, `G19*`, `O3AdvisoryFacadePublicationTest` |
+| Integration/adapters | `Wp0602B/C` retrieval suites, `Wp0602CF2EvidenceAdapterTest` (35), `Wp0603F1EvidenceAdapterTest` (29), `Wp0903R1F1EvidenceContractTest` |
+| Domain/assessment | `ScoringFunctions*` (4), `ScoringMissingDataTest`, `G02Cr01/Cr02`, `FinancialAssessmentRegressionTest`, `AssessmentInputTest`, `MnriResultTest` |
+| AI | `Wp0903*` (classifier/session/logger/guidance/purge), `Sg12CorpusEvaluationTest`, `ConversationHistory*`, `Wp0904AAiLogFileLockTest`, `AIHelperTest`, `Wp0803AiIntegrationVerificationTest` (12) |
+| Goal/Action (WP08-05) | `GoalManagementVerificationTest` (11), `ActionPlanVerificationTest` (14), `ActionPlanningTest`, `ActionIdempotencyConcurrencyTest` |
+| Lifecycle/E2E | `Wp08FullLifecycleTest` (8), `Wp08ReadinessAndNcfLifecycleTest` (8), `IntegratedEvidenceFlowTest`, `Wp0805TriggerInvocationTest` (2) |
+| Storage/counter | `Wp04*` durability/coordinator suites, `IdCounterRepositoryTest`, `CrossFeatureCounterIntegrationTest`, `G20WriteAheadJournalLockingTest` |
+
+## 3. Implemented and verified capabilities
+
+- Evidence retrieval (F1/F2 adapters), assembly (B01–B07), assessment pipeline, scoring,
+  four-domain FHS with 2-of-4 eligibility, `NOT_PRODUCED`/`PROVISIONAL`/`ASSESSED`
+  behaviour.
+- `AdvisoryFacade` (assessment + guidance + publication gating), lifecycle composition and
+  fail-closed startup, RUNNING-gated accessors.
+- AI integration: scope classification (SG-12 thresholds), five-component pipeline,
+  PROP-PROHIB whole-request rejection, session bounds (SG-10-BOUND), consent gating,
+  log-before-display on both boundaries, D-B exception split, rejected-request audit
+  (4-column schema), retention purge (30/30/90), graceful degradation (CF-10).
+- Insight detection/lifecycle/persistence from assessment evidence; production NCF flow;
+  monthly NCF ordering and period association.
+- Goal management: CRUD, actual transition history persistence + replay, terminal
+  restrictions, progress history, linked-target rules (null-never-zero), fail-closed loads.
+- Action plan: store with full 8+4 field round-trips, identity-key duplicate suppression
+  across restart, PENDING-before-dispatch crash recovery (UNKNOWN never re-dispatched),
+  append-only response history, idempotency (reserve/replay/release), confirmation gate,
+  stale-state conflict.
+- Persistence foundation: codec round-trips, dual-lock durability, WAL locking, counter
+  migration, cross-feature counter integration.
+
+## 4. Implemented but incompletely verified
+
+- CR01-11 production trigger invocation: verified via spy through the production flow;
+  automatic generation itself is **disabled** (R-01) so the Draft-creation path is exercised
+  only through controlled tests.
+- Goal linked-balance reads and action dispatch: implementation verified with controlled
+  doubles; **real F1/F2 integration unverified** (contracts pending).
+- Runtime durability/concurrency beyond executed lock/purge unit tests (no multi-process
+  runtime evidence).
+
+## 5. Pending dependencies (blocking verification, not defects)
+
+| Dependency | Blocks | Owner |
+|---|---|---|
+| F1 Custom Saving Target API | Goal linked-balance verification | Amzar |
+| F1 action-execution contract | F1 dispatch verification | Amzar |
+| F2 action-execution contract | F2 dispatch verification | Fawwaz |
+| F1/F2 production read adapters (where unwired) | Progress/stale-state feeds | Amzar/Fawwaz |
+| D-D Web Search entitlement | Web Search implementation/verification | Khairul + Amzar |
+| Live ILMU configuration | Live connectivity | Workspace setup |
+| WP09-03/WP09-04 formal owner acceptance | Governance (independent verification exists; owner acceptance not evidenced) | Khairul |
+
+## 6. Not implemented (deliberately)
+
+- Web Search (DR-08) — pending D-D; no surface exists.
+- GUI and GUI-dependent integration — deferred (G-14 milestone boundary).
+- Application bootstrap (`main`) wiring — deferred milestone.
+- Automatic Action Plan generation — **disabled while R-01 mappings are unapproved** (the
+  gate is live; generation creates nothing).
+- Provider `finish_reason` handling — deferred (D-C).
+
+## 7. Owner acceptance status (corrected per owner instructions)
+
+| Package | State |
+|---|---|
+| WP08-03 AI integration verification | **Owner-accepted** (limitations preserved: live connectivity NOT VERIFIED, D-D pending, D-C deferred, goal mutation isolation not fully verified in the fixture) |
+| WP08-04 compliance review | **Owner-accepted and closed** (historical acceptance preserved); later finding resolutions are separate owner decisions — F-C1–F-C3 resolved (WP08-05), F-C4 **CLOSED/RESOLVED** and F-C5 **RESOLVED** (owner decisions, 2026-12-09) |
+| WP08-05 implementation + corrective round | Implemented; verification reported; **final owner acceptance not yet given** |
+| C-4 implementation/closure | **Pending owner acceptance** (contract approved; implementation live) |
+| WP09-03/WP09-04 | Implemented and independently verified with limitations (WP09 final review: PASS WITH ACCEPTED LIMITATIONS, 683-test fresh run). **Formal owner acceptance not evidenced** — Khairul retains final approval/rejection of WP09 closure. |
+| WP06/WP07 work packages | Completed and verified historically; submitted-for-review status preserved in the historical records |
+
+## 8. Historical evidence index (the 67 root documents)
+
+All 67 work-package reports remain in this directory's root, untouched, as development
+history. The most useful entry points: WP08-01 inventory + gap register (readiness baseline),
+WP08-05 implementation + corrective reports (current state), WP08-04 set (compliance),
+WP08-03 (AI verification), WP09 final review (acceptance with limitations). Everything else
+is superseded detail — none of it is needed to understand the current system (see
+`../specification/00-INDEX.md`).
+
+## 9. Regression discipline
+
+Focused suites first, then the full suite; record actual counts. Known environmental trap:
+stale compiled classes after branch switches (`clean test-compile` fixes discovery errors).
+Known fixture trap: date-rollover vs opening-boundary dates
+(`../verification/41-operational-notes.md` §4).

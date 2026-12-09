@@ -1,6 +1,9 @@
 package com.errorocc8.smartsttudentbudgettracker.advisor.storage.wal;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,15 +45,26 @@ public final class WriteAheadJournal {
     public static final String TYPE_COMMITTED = "COMMITTED";
     public static final String TYPE_COMPLETED = "COMPLETED";
 
+    private static final Object JVM_MONITOR = new Object();
+
     private final Path journalFile;
     private final Path lockFile;
     private boolean degraded;
     private String degradedReason;
 
-    /** Creates a journal bound to the given files; not yet locked. */
+    /**
+     * Creates a journal bound to the given journal and lock files.
+     *
+     * <p>All journal reads, appends, and durability forces are serialized
+     * through a two-layer exclusive lock (JVM class-level monitor plus OS
+     * {@link FileLock} on {@code lockFile}, G-20).</p>
+     */
     public WriteAheadJournal(Path journalFile, Path lockFile) {
         if (journalFile == null || lockFile == null) {
             throw new IllegalArgumentException("journalFile and lockFile are required.");
+        }
+        if (journalFile.toAbsolutePath().normalize().equals(lockFile.toAbsolutePath().normalize())) {
+            throw new IllegalArgumentException("lockFile must be distinct from journalFile.");
         }
         this.journalFile = journalFile;
         this.lockFile = lockFile;
@@ -60,18 +74,27 @@ public final class WriteAheadJournal {
         return journalFile;
     }
 
+    public Path getLockFile() {
+        return lockFile;
+    }
+
     /** @return true when the journal is in read-only degraded mode */
     public boolean isDegraded() {
-        return degraded;
+        synchronized (JVM_MONITOR) {
+            return degraded;
+        }
     }
 
     /** @return the reason the journal entered degraded mode, or null */
     public String getDegradedReason() {
-        return degradedReason;
+        synchronized (JVM_MONITOR) {
+            return degradedReason;
+        }
     }
 
     /**
-     * Appends one record and forces it to durable storage.
+     * Appends one record and forces it to durable storage inside the dual
+     * exclusive lock ({@code JVM_MONITOR} + OS {@link FileLock} on {@code lockFile}).
      *
      * @param sequence the record's 1-based journal sequence
      * @param transactionID the transaction identity (the PREPARED sequence)
@@ -82,56 +105,98 @@ public final class WriteAheadJournal {
      *         written)
      */
     public void append(long sequence, long transactionID, String recordType, String payload) {
-        if (degraded) {
-            throw new IllegalStateException("Journal is in read-only degraded mode: "
-                    + degradedReason);
-        }
-        String escapedPayload = com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.TxtRecordCodec
-                .encodeRecord(new String[] {payload});
-        byte[] payloadBytes = escapedPayload.getBytes(StandardCharsets.UTF_8);
-        String prefix = HEADER_MAGIC + "|" + SCHEMA_VERSION + "|" + sequence + "|"
-                + transactionID + "|" + recordType + "|" + payloadBytes.length + "|";
-        byte[] crcInput = concat(prefix.getBytes(StandardCharsets.UTF_8), payloadBytes);
-        String checksum = formatCrc(crc32c(crcInput));
-        String line = prefix + checksum + "|" + escapedPayload + "\n";
-        try {
-            Files.write(journalFile, line.getBytes(StandardCharsets.UTF_8),
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                    StandardOpenOption.APPEND);
-            force();
-        } catch (IOException exception) {
-            // No false success: a record whose durable write fails is not
-            // treated as written.
-            throw new IllegalStateException("Journal append failed; the record was not"
-                    + " durably written.", exception);
+        synchronized (JVM_MONITOR) {
+            if (degraded) {
+                throw new IllegalStateException("Journal is in read-only degraded mode: "
+                        + degradedReason);
+            }
+            String escapedPayload = com.errorocc8.smartsttudentbudgettracker.advisor.storage.codec.TxtRecordCodec
+                    .encodeRecord(new String[] {payload});
+            byte[] payloadBytes = escapedPayload.getBytes(StandardCharsets.UTF_8);
+            String prefix = HEADER_MAGIC + "|" + SCHEMA_VERSION + "|" + sequence + "|"
+                    + transactionID + "|" + recordType + "|" + payloadBytes.length + "|";
+            byte[] crcInput = concat(prefix.getBytes(StandardCharsets.UTF_8), payloadBytes);
+            String checksum = formatCrc(crc32c(crcInput));
+            String line = prefix + checksum + "|" + escapedPayload + "\n";
+            try {
+                ensureParentDirectory(lockFile);
+                ensureParentDirectory(journalFile);
+                try (FileChannel lockChannel = FileChannel.open(lockFile,
+                        StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                        FileLock ignoredLock = lockChannel.lock()) {
+                    byte[] bytes = line.getBytes(StandardCharsets.UTF_8);
+                    ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                    try (FileChannel journalChannel = FileChannel.open(journalFile,
+                            StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                            StandardOpenOption.APPEND)) {
+                        while (buffer.hasRemaining()) {
+                            journalChannel.write(buffer);
+                        }
+                        journalChannel.force(true);
+                    }
+                }
+            } catch (IOException exception) {
+                // No false success: a record whose durable write fails is not
+                // treated as written.
+                throw new IllegalStateException("Journal append failed; the record was not"
+                        + " durably written.", exception);
+            }
         }
     }
 
-    /** Forces journal contents and metadata to durable storage. */
+    /** Forces journal contents and metadata to durable storage inside the dual lock. */
     public void force() throws IOException {
-        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
-                journalFile, StandardOpenOption.WRITE)) {
-            channel.force(true);
+        synchronized (JVM_MONITOR) {
+            ensureParentDirectory(lockFile);
+            try (FileChannel lockChannel = FileChannel.open(lockFile,
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                    FileLock ignoredLock = lockChannel.lock()) {
+                try (FileChannel channel = FileChannel.open(
+                        journalFile, StandardOpenOption.WRITE)) {
+                    channel.force(true);
+                }
+            }
         }
     }
 
     /**
-     * Scans the journal, validating every record's framing and returning
-     * the parsed records. A torn or corrupted **trailing** record is
-     * preserved (its raw text is carried in the result) and the journal
-     * enters read-only degraded mode; corruption before the tail fails
-     * closed. Missing file returns an empty scan (creation is the first
-     * write's responsibility).
+     * Scans the journal inside the dual exclusive lock, validating every
+     * record's framing and returning the parsed records. A torn or corrupted
+     * <strong>trailing</strong> record is preserved (its raw text is carried
+     * in the result) and the journal enters read-only degraded mode; corruption
+     * before the tail fails closed. Missing file returns an empty scan without
+     * creating the journal or lock file (creation is the first write's
+     * responsibility).
      *
+     * @throws IOException when the journal path exists but is not a regular
+     *         file, or when reading/locking fails
      * @throws IllegalStateException on mid-file corruption or a schema
      *         violation (fail closed)
      */
     public JournalScan scan() throws IOException {
-        JournalScan scan = new JournalScan();
-        if (!Files.isRegularFile(journalFile)) {
-            return scan;
+        synchronized (JVM_MONITOR) {
+            JournalScan scan = new JournalScan();
+            if (!Files.exists(journalFile) && !Files.exists(lockFile)) {
+                return scan;
+            }
+            ensureParentDirectory(lockFile);
+            try (FileChannel lockChannel = FileChannel.open(lockFile,
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                    FileLock ignoredLock = lockChannel.lock()) {
+                if (!Files.exists(journalFile)) {
+                    return scan;
+                }
+                if (!Files.isRegularFile(journalFile)) {
+                    throw new IOException("Journal path exists but is not a regular file: "
+                            + journalFile);
+                }
+                byte[] raw = Files.readAllBytes(journalFile);
+                return scanRawBytes(scan, raw);
+            }
         }
-        byte[] raw = Files.readAllBytes(journalFile);
+    }
+
+    private JournalScan scanRawBytes(JournalScan scan, byte[] raw) {
         int recordStart = 0;
         long expectedSequence = 1;
         // Plain-array bookkeeping with separate counters (no Collections).
@@ -564,6 +629,13 @@ public final class WriteAheadJournal {
 
     private String formatCrc(long value) {
         return String.format("%08x", value);
+    }
+
+    private static void ensureParentDirectory(Path path) throws IOException {
+        Path parent = path.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
     }
 
     private byte[] concat(byte[] first, byte[] second) {

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.errorocc8.smartsttudentbudgettracker.advisor.domain.assessment.SourceReference;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.IdCounterManager;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.AssessmentSnapshot;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.PersistedAssessmentRecord;
 import com.errorocc8.smartsttudentbudgettracker.advisor.storage.persistence.Wp04Fixtures;
@@ -49,6 +50,12 @@ class Wp04TransactionCoordinatorTest {
                 tempDir.resolve("id_counters.txt"), tempDir.resolve("id_counters.txt.lock"));
         ids.register("F3_ASSESSMENT", "F3ASM", 6);
         ids.register("F3_SNAPSHOT", "F3SNP", 6);
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         AssessmentTransactionCoordinator coordinator =
                 new AssessmentTransactionCoordinator(history, snapshots, journal, ids);
         return new Stack(history, snapshots, journal, ids, coordinator);
@@ -164,6 +171,12 @@ class Wp04TransactionCoordinatorTest {
                 tempDir.resolve("id_counters.txt"), tempDir.resolve("id_counters.txt.lock"));
         ids.register("F3_ASSESSMENT", "F3ASM", 6);
         ids.register("F3_SNAPSHOT", "F3SNP", 6);
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         AssessmentTransactionCoordinator restarted =
                 new AssessmentTransactionCoordinator(history, snapshots, journal, ids);
         try {
@@ -258,6 +271,12 @@ class Wp04TransactionCoordinatorTest {
         IdCounterManager ids = new IdCounterManager(
                 tempDir.resolve("id_counters.txt"), tempDir.resolve("id_counters.txt.lock"));
         ids.register("F3_ASSESSMENT", "F3ASM", 6);
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         AssessmentTransactionCoordinator coordinator =
                 new AssessmentTransactionCoordinator(history, snapshots, journal, ids);
         // The malformed domain records fail strict decode first

@@ -1,4 +1,5 @@
 package com.errorocc8.smartsttudentbudgettracker.budgetplanner;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.exception.AllocationExceededException;
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.exception.MappingConflictException;
@@ -97,7 +98,29 @@ class BudgetPlannerServiceTest {
         }
     }
 
+
+    /** A confirmed-new readonly shared counter repo over the temp dir (C1). */
+    private com.errorocc8.smartsttudentbudgettracker.budgetplanner.store.IdCounterRepository
+            establishedReadonlyRepo() {
+        java.nio.file.Path counterFile =
+                tempDir.resolve("id_counters_readonly.txt");
+        try {
+            InstallationState.write(counterFile,
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return new com.errorocc8.smartsttudentbudgettracker.budgetplanner.store
+                .IdCounterRepository(counterFile);
+    }
+
     private BudgetPlannerService newService(StubF1 f1) {
+        try {
+            InstallationState.write(tempDir.resolve("id_counters.txt"),
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         IdCounterRepository ids = new IdCounterRepository(tempDir.resolve("id_counters.txt"));
         return new BudgetPlannerService(ids, f1);
     }
@@ -407,7 +430,7 @@ class BudgetPlannerServiceTest {
         BudgetPlannerRepository repo = new BudgetPlannerRepository(tempDir,
                 s.getCategories(), s.getPeriods(), s.getBudgets(), s.getAllocations(),
                 s.getMappings(), s.getAlerts(), s.getThresholdStates(), s.getRevisions(),
-                new com.errorocc8.smartsttudentbudgettracker.budgetplanner.store.IdCounterRepository(tempDir.resolve("id_counters_readonly.txt")));
+                establishedReadonlyRepo());
         repo.saveAll(s.getCategories(), s.getPeriods(), s.getBudgets(), s.getAllocations(),
                 s.getMappings(), s.getAlerts(), s.getThresholdStates(), s.getRevisions());
 
@@ -416,7 +439,7 @@ class BudgetPlannerServiceTest {
         new BudgetPlannerRepository(tempDir,
                 s2.getCategories(), s2.getPeriods(), s2.getBudgets(), s2.getAllocations(),
                 s2.getMappings(), s2.getAlerts(), s2.getThresholdStates(), s2.getRevisions(),
-                new com.errorocc8.smartsttudentbudgettracker.budgetplanner.store.IdCounterRepository(tempDir.resolve("id_counters_readonly.txt")))
+                establishedReadonlyRepo())
                 .loadAll(s2.getCategories(), s2.getPeriods(), s2.getBudgets(), s2.getAllocations(),
                         s2.getMappings(), s2.getAlerts(), s2.getThresholdStates(), s2.getRevisions());
 

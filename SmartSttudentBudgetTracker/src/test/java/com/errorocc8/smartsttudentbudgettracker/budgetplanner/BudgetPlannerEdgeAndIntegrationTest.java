@@ -1,4 +1,5 @@
 package com.errorocc8.smartsttudentbudgettracker.budgetplanner;
+import com.errorocc8.smartsttudentbudgettracker.advisor.storage.id.InstallationState;
 
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.exception.AllocationExceededException;
 import com.errorocc8.smartsttudentbudgettracker.budgetplanner.exception.BudgetPeriodClosedException;
@@ -109,9 +110,22 @@ class BudgetPlannerEdgeAndIntegrationTest {
         }
     }
 
+
+    /** A confirmed-new shared counter repository over the temp data dir (C1). */
+    private IdCounterRepository establishedRepo() {
+        Path counterFile = tempDir.resolve("id_counters.txt");
+        try {
+            InstallationState.write(counterFile,
+                    InstallationState.Status.CONFIRMED_NEW);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return new IdCounterRepository(counterFile);
+    }
+
     private BudgetPlannerService newService(StubF1 f1) {
         return new BudgetPlannerService(
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")), f1);
+                establishedRepo(), f1);
     }
 
     /** Standard fixture: parent with one child "Food", active 2026-03 period, RM100 budget. */
@@ -377,15 +391,15 @@ class BudgetPlannerEdgeAndIntegrationTest {
     @Test
     void corruptedFileQuarantinedAndFailsFast_noSilentEmpty() throws IOException {
         Fixture fx = fixture();
-        saveAll(fx.s(), tempDir, new IdCounterRepository(tempDir.resolve("id_counters.txt")));
+        saveAll(fx.s(), tempDir, establishedRepo());
 
         Path categoriesFile = tempDir.resolve("f2_categories.txt");
         Files.write(categoriesFile, "#SCHEMA_VERSION=1\nGARBAGE LINE\n".getBytes(StandardCharsets.UTF_8));
 
         BudgetPlannerService fresh = new BudgetPlannerService(
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")), new StubF1());
+                establishedRepo(), new StubF1());
         var repo = repoFor(tempDir, fresh,
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")));
+                establishedRepo());
         assertThrows(Exception.class, () -> repo.loadAll(
                 fresh.getCategories(), fresh.getPeriods(), fresh.getBudgets(), fresh.getAllocations(),
                 fresh.getMappings(), fresh.getAlerts(), fresh.getThresholdStates(), fresh.getRevisions()));
@@ -398,16 +412,16 @@ class BudgetPlannerEdgeAndIntegrationTest {
     @Test
     void unsupportedSchemaVersionRejected() throws IOException {
         Fixture fx = fixture();
-        saveAll(fx.s(), tempDir, new IdCounterRepository(tempDir.resolve("id_counters.txt")));
+        saveAll(fx.s(), tempDir, establishedRepo());
         Path periodsFile = tempDir.resolve("f2_budget_periods.txt");
         String content = Files.readString(periodsFile, StandardCharsets.UTF_8);
         Files.write(periodsFile, content.replace("#SCHEMA_VERSION=1", "#SCHEMA_VERSION=999")
                 .getBytes(StandardCharsets.UTF_8));
 
         BudgetPlannerService fresh = new BudgetPlannerService(
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")), new StubF1());
+                establishedRepo(), new StubF1());
         var repo = repoFor(tempDir, fresh,
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")));
+                establishedRepo());
         assertThrows(Exception.class, () -> repo.loadAll(
                 fresh.getCategories(), fresh.getPeriods(), fresh.getBudgets(), fresh.getAllocations(),
                 fresh.getMappings(), fresh.getAlerts(), fresh.getThresholdStates(), fresh.getRevisions()));
@@ -431,11 +445,11 @@ class BudgetPlannerEdgeAndIntegrationTest {
         BudgetCategory tricky = fx.s().createChildCategory(fx.parent().getId(), "A|B\\C", 3);
         fx.s().setCategoryBudget(fx.period().getId(), tricky.getId(), new BigDecimal("5.00"));
 
-        saveAll(fx.s(), tempDir, new IdCounterRepository(tempDir.resolve("id_counters.txt")));
+        saveAll(fx.s(), tempDir, establishedRepo());
         BudgetPlannerService fresh = new BudgetPlannerService(
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")), new StubF1());
+                establishedRepo(), new StubF1());
         var repo = repoFor(tempDir, fresh,
-                new IdCounterRepository(tempDir.resolve("id_counters.txt")));
+                establishedRepo());
         repo.loadAll(fresh.getCategories(), fresh.getPeriods(), fresh.getBudgets(),
                 fresh.getAllocations(), fresh.getMappings(), fresh.getAlerts(),
                 fresh.getThresholdStates(), fresh.getRevisions());

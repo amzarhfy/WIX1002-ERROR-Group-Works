@@ -285,7 +285,7 @@ class Wp0602BRetrievalContractTest {
     void noPayloadRemainsValidForEveryFamily() {
         for (EvidenceFamily family : EvidenceFamily.values()) {
             EvidenceItem item = new EvidenceItem(family, SourceAvailability.MISSING,
-                    provenance(), family.isF2PeriodScoped() ? DECEMBER : null,
+                    provenance(), family.requiresItemPeriod() ? DECEMBER : null,
                     new EvidencePayload.NoPayload("reason"));
             assertEquals(family, item.family());
         }

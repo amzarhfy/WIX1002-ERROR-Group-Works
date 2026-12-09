@@ -83,6 +83,27 @@ public final class AssessmentTransactionCoordinator {
     }
 
     /**
+     * Creates a recovery-and-read coordinator without an {@code IdCounterManager}
+     * (G-19 non-snapshot startup recovery, respecting the C-4 shared ID counter
+     * boundary).
+     *
+     * <p>Supports {@link #recoverAndLoad()} without accessing {@code id_counters.txt}
+     * or allocating identifiers. Calling {@link #createAssessment} on this instance
+     * fails closed until C-4 is resolved and an {@code IdCounterManager} is supplied.</p>
+     */
+    public AssessmentTransactionCoordinator(AssessmentHistoryRepository historyRepository,
+            AssessmentSnapshotRepository snapshotRepository, WriteAheadJournal journal) {
+        if (historyRepository == null || snapshotRepository == null || journal == null) {
+            throw new IllegalArgumentException(
+                    "historyRepository, snapshotRepository and journal are required.");
+        }
+        this.historyRepository = historyRepository;
+        this.snapshotRepository = snapshotRepository;
+        this.journal = journal;
+        this.idManager = null;
+    }
+
+    /**
      * Validates that the journal is not degraded by scanning it fresh; a
      * degraded journal refuses all mutations (WP04-03E.6). Recovery at
      * startup handles committed-incomplete transactions before any
@@ -115,10 +136,26 @@ public final class AssessmentTransactionCoordinator {
         if (result == null || candidateSnapshot == null) {
             throw new IllegalArgumentException("result and candidateSnapshot are required.");
         }
+        if (idManager == null) {
+            throw new IllegalStateException(
+                    "Assessment and snapshot creation requires an IdCounterManager"
+                            + " (blocked pending C-4 shared ID counter contract).");
+        }
+        // CORRECTION-03: resolve and validate the effective purpose BEFORE any
+        // ID allocation, so invalid input never increments counters or touches
+        // the WAL, history or snapshot files.
+        String effectivePurpose = snapshotPurpose == null
+                ? candidateSnapshot.getSnapshotPurpose() : snapshotPurpose;
+        if (effectivePurpose == null || effectivePurpose.isBlank()) {
+            throw new IllegalArgumentException(
+                    "snapshotPurpose must be non-blank (or null to use the candidate"
+                            + " snapshot's existing purpose).");
+        }
         checkJournalNotDegraded();
-        // Step 2: validate unique, non-reused IDs via the shared manager.
-        String assessmentId = idManager.nextId("F3_ASSESSMENT");
-        String snapshotId = idManager.nextId("F3_SNAPSHOT");
+        String assessmentId = com.errorocc8.smartsttudentbudgettracker.advisor.storage.id
+                .FeatureIdFormatter.f3Assessment(idManager.nextValue("F3_ASSESSMENT"));
+        String snapshotId = com.errorocc8.smartsttudentbudgettracker.advisor.storage.id
+                .FeatureIdFormatter.f3Snapshot(idManager.nextValue("F3_SNAPSHOT"));
         if (historyRepository.findByAssessmentId(assessmentId) != null
                 || historyRepository.findBySnapshotId(snapshotId) != null
                 || snapshotRepository.findBySnapshotId(snapshotId) != null) {
@@ -132,8 +169,7 @@ public final class AssessmentTransactionCoordinator {
                 candidateSnapshot.getMetricRuleVersion(),
                 candidateSnapshot.getAggregateSourceStatus(),
                 candidateSnapshot.getSourceReferences(),
-                snapshotPurpose == null ? candidateSnapshot.getSnapshotPurpose()
-                        : snapshotPurpose,
+                effectivePurpose,
                 assessmentId);
         PersistedAssessmentRecord record =
                 new PersistedAssessmentRecord(assessmentId, snapshotId, result);
