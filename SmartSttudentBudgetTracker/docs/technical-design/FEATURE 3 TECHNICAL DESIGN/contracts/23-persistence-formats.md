@@ -1,7 +1,7 @@
 # Persistence Formats
 
 **Status:** ACTIVE — schemas and durability behaviour as implemented
-**Last verified:** 2026-12-09 @ `ae75092` against source (`advisor/storage/**`,
+**Last verified:** 2026-12-09 @ `eaebd44` against source (production-readiness sync) (`advisor/storage/**`,
 `advisor/goal/GoalFileStore.java`, `advisor/action/ActionPlanFileStore.java`,
 `advisor/ai/*Store*.java`, `advisor/insight/InsightPersistenceService.java`)
 **Authority:** actual source; WIX1002 §4.2 constraints; D-A/D-E decisions; WP04/WP05
@@ -67,6 +67,11 @@ fabricated values). Full-file rewrites always re-emit the header.
 - Restart reconstruction: the registry's ActionIDs, fingerprints, completed responses and
   unresolved (PENDING/UNKNOWN) markers are rebuilt; completed responses replay verbatim;
   unresolved attempts stay in-flight and are never silently re-dispatched (F-02).
+- R-05 Draft expiry (DEC-02): the IDENTITY record's leading timestamp is the generation
+  instant, read back via `ActionPlanFileStore.loadAllGeneratedAt()` (positional with
+  `loadAll()`); `DraftExpiryPolicy` (injectable `Clock`, 30 days) cancels expired DRAFT
+  plans during restore and before dispatch. Record write timestamps come from an
+  injectable `Clock` (`ActionPlanFileStore(path, clock)`), enabling deterministic tests.
 - Reversals are new Actions with new ActionIDs; execution history is never mutated.
 
 ## 6. Assessment persistence (WP04 foundation)
@@ -108,7 +113,7 @@ reconciliation. Installation gating via `InstallationState` (`CONFIRMED_NEW` / e
   grep for goal/action/insight packages).
 - New stores must reuse `TxtRecordCodec`, the dual-lock + `force(true)` pattern, header
   validation, and fail-closed loading — do not invent a new persistence mechanism.
-- - Every new file needs an owner-approved schema header and an explicitly
+- Every new file needs an owner-approved schema header and an explicitly
   documented retention policy. When time-based retention is applied, its
   retention window must be owner-approved. An explicit owner decision not
   to apply time-based retention is also a valid retention policy and must

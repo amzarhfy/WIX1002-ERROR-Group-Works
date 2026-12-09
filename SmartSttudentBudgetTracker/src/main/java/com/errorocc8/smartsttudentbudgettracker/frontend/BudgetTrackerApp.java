@@ -38,6 +38,7 @@ public class BudgetTrackerApp extends Application {
     private TransactionsView transactionsView;
     private SavingsDebtView savingsDebtView;
     private HistoryView historyView;
+    private AdvisorView advisorView;
     private BorderPane root;
     private HBox bottomNav;
     private Button[] navButtons;
@@ -80,7 +81,8 @@ public class BudgetTrackerApp extends Application {
         TextField unallocated = new TextField("0.00");
         TextField customName = new TextField();
         customName.setPromptText("optional");
-        TextField customAmount = new TextField("0.00");
+        TextField customGoal = new TextField("0.00");
+        TextField customAllocation = new TextField("0.00");
 
         Label heading = new Label("Welcome!");
         heading.getStyleClass().add("text-heading");
@@ -88,6 +90,10 @@ public class BudgetTrackerApp extends Application {
                 + "saved as your opening balance — they are not recorded as income.");
         blurb.getStyleClass().add("text-muted");
         blurb.setWrapText(true);
+        Label goalNote = new Label("The target goal is what you aim to save; the "
+                + "opening allocation is money you already have in that target today.");
+        goalNote.getStyleClass().add("text-muted");
+        goalNote.setWrapText(true);
 
         Button begin = new Button("Get Started");
         begin.getStyleClass().add("button");
@@ -97,13 +103,22 @@ public class BudgetTrackerApp extends Application {
                 BigDecimal ab = Fx.parseAmount(available.getText());
                 BigDecimal es = Fx.parseAmount(emergency.getText());
                 BigDecimal us = Fx.parseAmount(unallocated.getText());
-                BigDecimal cs = Fx.parseAmount(customAmount.getText());
+                BigDecimal cg = Fx.parseAmount(customGoal.getText());
+                BigDecimal ca = Fx.parseAmount(customAllocation.getText());
                 String name = customName.getText() == null ? "" : customName.getText().trim();
-                if (cs.signum() > 0 && name.isEmpty()) {
-                    Fx.showError("Enter a name for the custom target, or set its amount to 0.", null);
+                if (cg.signum() > 0 && name.isEmpty()) {
+                    Fx.showError("Enter a name for the custom target, or set its goal to 0.", null);
                     return;
                 }
-                backend = AppLauncher.finishSetup(bootState, ab, es, us, name, cs);
+                if (cg.signum() == 0 && ca.signum() > 0) {
+                    Fx.showError("An opening allocation needs a named target with a goal above 0.", null);
+                    return;
+                }
+                if (ca.compareTo(cg) > 0) {
+                    Fx.showError("The opening allocation cannot exceed the target goal.", null);
+                    return;
+                }
+                backend = AppLauncher.finishSetup(bootState, ab, es, us, name, cg, ca);
                 buildMainViews();
             } catch (NumberFormatException bad) {
                 Fx.showError("Enter valid amounts, e.g. 250.00 (no negative values).", bad);
@@ -117,7 +132,9 @@ public class BudgetTrackerApp extends Application {
                 Fx.field("Emergency Savings (RM)", emergency),
                 Fx.field("Unallocated Savings (RM)", unallocated),
                 Fx.field("Custom Target Name", customName),
-                Fx.field("Custom Target Amount (RM)", customAmount),
+                goalNote,
+                Fx.field("Custom Target Goal (RM)", customGoal),
+                Fx.field("Already Saved In Target (RM)", customAllocation),
                 begin);
         card.getStyleClass().add("card");
         card.setPadding(new Insets(24));
@@ -134,6 +151,7 @@ public class BudgetTrackerApp extends Application {
         transactionsView = new TransactionsView(backend, this);
         savingsDebtView = new SavingsDebtView(backend, this);
         historyView = new HistoryView(backend, this);
+        advisorView = new AdvisorView(backend, this);
 
         root.setTop(buildHeader());
         root.setBottom(buildBottomNav());
@@ -184,6 +202,7 @@ public class BudgetTrackerApp extends Application {
                 navButton("Home", "🏠"),
                 navButton("Transactions", "📒"),
                 navButton("Savings", "🎯"),
+                navButton("Advisor", "🧭"),
                 navButton("History", "🕘")
         };
         Region[] spacers = new Region[navButtons.length - 1];
@@ -198,12 +217,14 @@ public class BudgetTrackerApp extends Application {
         navButtons[0].setUserData("home");
         navButtons[1].setUserData("transactions");
         navButtons[2].setUserData("savings");
-        navButtons[3].setUserData("history");
+        navButtons[3].setUserData("advisor");
+        navButtons[4].setUserData("history");
 
         navButtons[0].setOnAction(event -> showHome());
         navButtons[1].setOnAction(event -> showTransactions());
         navButtons[2].setOnAction(event -> showSavingsDebt());
-        navButtons[3].setOnAction(event -> showHistory());
+        navButtons[3].setOnAction(event -> showAdvisor());
+        navButtons[4].setOnAction(event -> showHistory());
         return bottomNav;
     }
 
@@ -247,6 +268,12 @@ public class BudgetTrackerApp extends Application {
         activateNav("savings");
     }
 
+    public void showAdvisor() {
+        advisorView.refresh();
+        root.setCenter(wrap(advisorView));
+        activateNav("advisor");
+    }
+
     public void showHistory() {
         historyView.refresh();
         root.setCenter(wrap(historyView));
@@ -258,6 +285,7 @@ public class BudgetTrackerApp extends Application {
         homeView.refresh();
         transactionsView.refresh();
         savingsDebtView.refresh();
+        advisorView.refresh();
         historyView.refresh();
     }
 

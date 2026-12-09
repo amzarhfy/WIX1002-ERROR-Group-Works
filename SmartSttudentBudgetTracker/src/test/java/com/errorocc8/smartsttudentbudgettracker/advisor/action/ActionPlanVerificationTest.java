@@ -181,21 +181,41 @@ class ActionPlanVerificationTest {
     // ==================== CR01-11 policy gate ====================
 
     @Test
-    void everyAllowlistedCategoryIsNonOperationalWhileMappingsUnapproved() {
+    void r01ApprovedMappingActivatesExecutableCategories() {
+        // DEC-01: BPI, SPI, DPPI, SBI are Draft-eligible with mapped action types.
         TriggerPolicyEvaluator evaluator = new TriggerPolicyEvaluator();
-        InsightCategory[] allowlisted = {
+        InsightCategory[] executable = {
                 InsightCategory.BUDGET_PERFORMANCE_INSIGHT,
                 InsightCategory.SAVINGS_PROGRESS_INSIGHT,
-                InsightCategory.FINANCIAL_STABILITY_INSIGHT,
                 InsightCategory.DEBT_PAYLATER_PRESSURE_INSIGHT,
-                InsightCategory.UNUSUAL_FINANCIAL_ACTIVITY_INSIGHT,
                 InsightCategory.SPENDING_BEHAVIOUR_INSIGHT };
-        for (InsightCategory category : allowlisted) {
+        String[] expectedActions = {
+                "BUDGET-ADJUST-PROPOSED",
+                "SAVINGS-TRANSFER-PROPOSED",
+                "DEBT-PAYMENT-PROPOSED",
+                "SPEND-CAP-PROPOSED" };
+        for (int i = 0; i < executable.length; i++) {
+            TriggerPolicyEvaluator.TriggerDecision decision =
+                    evaluator.evaluate(insight(executable[i]));
+            assertTrue(decision.isEligible(),
+                    "R-01 approved mapping makes " + executable[i] + " eligible");
+            assertEquals(expectedActions[i],
+                    TriggerPolicyEvaluator.mappedActionType(executable[i]));
+        }
+    }
+
+    @Test
+    void r01AdvisoryOnlyCategoriesStayIneligible() {
+        // DEC-01: FSI and UFAI map to NO-AUTO-ACTION - no Draft generated.
+        TriggerPolicyEvaluator evaluator = new TriggerPolicyEvaluator();
+        for (InsightCategory category : new InsightCategory[] {
+                InsightCategory.FINANCIAL_STABILITY_INSIGHT,
+                InsightCategory.UNUSUAL_FINANCIAL_ACTIVITY_INSIGHT }) {
             TriggerPolicyEvaluator.TriggerDecision decision =
                     evaluator.evaluate(insight(category));
             assertFalse(decision.isEligible(),
-                    "R-01: generation disabled for " + category);
-            assertTrue(decision.getSkipReason().contains("R-01"));
+                    category + " maps to NO-AUTO-ACTION");
+            assertTrue(decision.getSkipReason().contains("NO-AUTO-ACTION"));
         }
     }
 
@@ -226,19 +246,44 @@ class ActionPlanVerificationTest {
     }
 
     @Test
-    void integrationCreatesNoDraftsAndDisclosesSkipsWhileUnmapped()
+    void integrationCreatesNoDraftsForUnmappedOrAdvisoryInsights()
             throws Exception {
         ActionPlanPersistenceAdapter adapter = new ActionPlanPersistenceAdapter(
                 new ActionPlanFileStore(storePath()), new ActionIdempotencyRegistry());
         ActionPlanTriggerIntegration integration = new ActionPlanTriggerIntegration(
                 new TriggerPolicyEvaluator(), adapter);
         InsightRecord[] generated = {
-                insight(InsightCategory.BUDGET_PERFORMANCE_INSIGHT),
+                insight(InsightCategory.FINANCIAL_STABILITY_INSIGHT),
                 insight(InsightCategory.FINANCIAL_GOALS_INSIGHT) };
         String[] skips = integration.evaluateTriggers(generated, "2027-01");
         assertEquals(2, skips.length, "both insights disclosed as skipped");
         assertEquals(0, adapter.getPlanCount(),
-                "no Draft is created while R-01 mappings are unapproved");
+                "no Draft is created for advisory-only or excluded categories");
+    }
+
+    @Test
+    void integrationCreatesMappedDraftsForExecutableCategories()
+            throws Exception {
+        // DEC-01 end-to-end: eligible insight -> Draft with mapped owner
+        // module and action type, unconfirmed (CR11-C), one per key (CR11-H).
+        ActionPlanPersistenceAdapter adapter = new ActionPlanPersistenceAdapter(
+                new ActionPlanFileStore(storePath()), new ActionIdempotencyRegistry());
+        ActionPlanTriggerIntegration integration = new ActionPlanTriggerIntegration(
+                new TriggerPolicyEvaluator(), adapter);
+        InsightRecord[] generated = {
+                insight(InsightCategory.BUDGET_PERFORMANCE_INSIGHT) };
+        String[] skips = integration.evaluateTriggers(generated, "2027-01");
+        assertEquals(0, skips.length, "no skip: BPI maps to an executable action");
+        assertEquals(1, adapter.getPlanCount(), "exactly one Draft registered");
+        ActionRequest draft = adapter.findRequest(
+                generated[0].getInsightFamilyId(), "2027-01");
+        assertEquals("BUDGET-ADJUST-PROPOSED", draft.actionType());
+        assertEquals("F2", draft.ownerModule());
+        assertTrue(!draft.userConfirmation(), "CR11-C: Draft unconfirmed");
+        // CR11-H: a second evaluation for the same key is suppressed.
+        String[] skips2 = integration.evaluateTriggers(generated, "2027-01");
+        assertEquals(1, skips2.length);
+        assertTrue(skips2[0].contains("CR11-H"));
     }
 
     @Test

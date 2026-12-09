@@ -41,12 +41,20 @@ public final class ActionPlanFileStore {
 
     private final Path actionPlansPath;
     private final Path lockPath;
+    /** Record write-time source; injectable so R-05 expiry tests use fixed clocks. */
+    private final java.time.Clock recordClock;
 
     public ActionPlanFileStore(Path actionPlansPath) {
-        if (actionPlansPath == null) {
-            throw new IllegalArgumentException("actionPlansPath must not be null.");
+        this(actionPlansPath, java.time.Clock.systemUTC());
+    }
+
+    public ActionPlanFileStore(Path actionPlansPath, java.time.Clock recordClock) {
+        if (actionPlansPath == null || recordClock == null) {
+            throw new IllegalArgumentException(
+                    "actionPlansPath and recordClock must not be null.");
         }
         this.actionPlansPath = actionPlansPath;
+        this.recordClock = recordClock;
         Path fileName = actionPlansPath.getFileName();
         this.lockPath = actionPlansPath.resolveSibling(
                 (fileName != null ? fileName : "f3_action_plans.txt") + ".lock");
@@ -176,6 +184,38 @@ public final class ActionPlanFileStore {
     }
 
     /**
+     * R-05 support: the generation (write) timestamp of each plan's
+     * IDENTITY record, positionally aligned with {@link #loadAll()} output.
+     * A record whose timestamp cannot be parsed yields null for that plan —
+     * an unparseable timestamp disables expiry for that plan only (never
+     * fabricates an expiry), while the store itself still fails closed on
+     * structurally malformed records.
+     */
+    public java.time.Instant[] loadAllGeneratedAt() throws IOException,
+            PersistenceFormatException {
+        if (!Files.exists(actionPlansPath)) {
+            return new java.time.Instant[0];
+        }
+        String[] lines = TxtRecordCodec.readLines(actionPlansPath);
+        java.time.Instant[] result = new java.time.Instant[Math.max(0, lines.length - 1)];
+        int count = 0;
+        for (int i = 1; i < lines.length; i++) {
+            String[] f = TxtRecordCodec.decodeRecord(lines[i]);
+            if (f.length >= 2 && RECORD_KIND_IDENTITY.equals(f[1])) {
+                try {
+                    result[count] = java.time.Instant.parse(f[0]);
+                } catch (RuntimeException unparseable) {
+                    result[count] = null;
+                }
+                count++;
+            }
+        }
+        java.time.Instant[] exact = new java.time.Instant[count];
+        System.arraycopy(result, 0, exact, 0, count);
+        return exact;
+    }
+
+    /**
      * Persists the complete plan set (full-file rewrite under the dual
      * lock, force(true) before returning). Records are written in
      * IDENTITY → REQUEST → latest RESPONSE order per plan so a reload
@@ -212,7 +252,7 @@ public final class ActionPlanFileStore {
                         continue;
                     }
                     payload.append(TxtRecordCodec.encodeRecord(new String[] {
-                            Instant.now().toString(),
+                            recordClock.instant().toString(),
                             RECORD_KIND_IDENTITY,
                             plan.insightFamilyId,
                             plan.assessmentPeriod,
@@ -250,10 +290,10 @@ public final class ActionPlanFileStore {
      * ts | REQUEST | actionId | ownerModule | actionType | sourceReference |
      * expectedState | proposedChange | userConfirmation | impactSummary
      */
-    private static String encodeRequest(ActionRequest request, String familyId,
+    private String encodeRequest(ActionRequest request, String familyId,
             String assessmentPeriod) {
         return TxtRecordCodec.encodeRecord(new String[] {
-                Instant.now().toString(),
+                recordClock.instant().toString(),
                 RECORD_KIND_REQUEST,
                 familyId,
                 assessmentPeriod,
@@ -290,10 +330,10 @@ public final class ActionPlanFileStore {
      * ts | RESPONSE | actionId(family) | knownActionId|N | responseCode |
      * executionStatus | knownResultRef|N | detail|N | unresolvedMarker|N
      */
-    private static String encodeResponse(ActionResponse response, String familyId,
+    private String encodeResponse(ActionResponse response, String familyId,
             String assessmentPeriod, boolean unresolved) {
         return TxtRecordCodec.encodeRecord(new String[] {
-                Instant.now().toString(),
+                recordClock.instant().toString(),
                 RECORD_KIND_RESPONSE,
                 familyId,
                 assessmentPeriod,

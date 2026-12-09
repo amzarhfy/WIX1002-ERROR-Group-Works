@@ -84,24 +84,39 @@ public class ActionPlanTriggerIntegration {
     }
 
     /**
-     * Builds the Draft ActionRequest for an eligible insight. Level-1 note:
-     * reachable only after R-01 mappings are owner-approved (the mapping
-     * would determine actionType/ownerModule); until then the evaluator
-     * returns ineligible before this method runs.
+     * Builds the Draft ActionRequest for an eligible insight using the
+     * owner-approved R-01 mapping (DEC-01): the mapped action type
+     * determines the owner module (F2 for budget operations, F1 for savings
+     * and debt operations) and the payload carries the insight's evidence
+     * reference. CR11-C is preserved — no dispatch before explicit user
+     * confirmation. The concrete target/category and amount values are
+     * supplied by the user at confirmation time through the GUI; a Draft
+     * whose owner executor cannot safely perform the operation discloses
+     * UNAVAILABLE rather than simulating success.
      */
     private static ActionRequest draftRequestFor(InsightRecord insight,
             String assessmentPeriod) {
+        String actionType = TriggerPolicyEvaluator.mappedActionType(
+                insight.getFingerprint().getCategory());
+        String ownerModule = switch (actionType) {
+            case F2BudgetActionExecutor.ACTION_BUDGET_ADJUST,
+                 F2BudgetActionExecutor.ACTION_SPEND_CAP -> "F2";
+            case F1SavingsActionExecutor.ACTION_SAVINGS_TRANSFER,
+                 "DEBT-PAYMENT-PROPOSED" -> "F1";
+            default -> "F3"; // unmapped/no-executor: dispatch discloses unavailability
+        };
         return new ActionRequest(
                 java.util.UUID.randomUUID().toString(),
-                "F3", // owner module decided by the approved mapping at activation
-                "DRAFT-ACTION-" + insight.getFingerprint().getCategory(),
+                ownerModule,
+                actionType,
                 insight.getEvidenceReference(),
                 assessmentPeriod,
-                "Automatically generated Draft Action Plan for insight "
-                        + insight.getInsightId() + " (CR11-B: Draft only).",
+                "Insight " + insight.getInsightId() + " (" + actionType
+                        + "): supply target/category and amount at confirmation."
+                        + " Evidence: " + insight.getEvidenceReference(),
                 false, // CR11-C: no financial dispatch before explicit confirmation
-                "Draft Action Plan generated from persisted insight evidence; "
-                        + "explicit user confirmation required before any"
-                        + " financial execution.");
+                "Draft Action Plan generated from persisted insight evidence "
+                        + insight.getInsightId() + "; explicit user confirmation"
+                        + " required before any financial execution.");
     }
 }

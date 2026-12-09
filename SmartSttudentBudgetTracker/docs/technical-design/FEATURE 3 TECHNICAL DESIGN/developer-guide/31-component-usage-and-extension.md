@@ -1,7 +1,7 @@
 # Component Usage and Extension Guide
 
 **Status:** ACTIVE — examples checked against actual source signatures
-**Last verified:** 2026-12-09 @ `ae75092`
+**Last verified:** 2026-12-09 @ `eaebd44` (production-readiness sync)
 **Companion:** `../contracts/20-facade-and-lifecycle-api.md` (full API contract),
 `../contracts/21-cross-feature-integration.md` (pending dependencies),
 `../contracts/23-persistence-formats.md` (schemas).
@@ -89,9 +89,11 @@ BigDecimal linked = goals.readLinkedBalance(goal.getGoalId());               // 
 
 - Lifecycle validation and terminal-state restrictions come from the model
   (`GoalLifecycleState.validateTransition`) — invalid transitions throw.
-- `readLinkedBalance` currently returns **null** (PENDING DEPENDENCY: F1 Custom Saving
-  Target API). A missing target is never a zero balance — preserve this when wiring the real
-  adapter (`F1SavingsTargetAdapter` is the single swap point).
+- `readLinkedBalance` reads the real F1 balance through
+  `F1SavingsTargetServiceAdapter` (wired by the lifecycle when the F1 `SavingsService` is
+  supplied): an actual RM0.00 balance is a valid zero; unknown/blank/inactive/unavailable
+  targets return null — never zero-substituted. `F1SavingsTargetAdapter` (null-disclosing)
+  remains the fallback when no savings service is supplied.
 - Persistence (`GoalFileStore`) records the actual transition history; restart replays it
   through the validated model API. Progress history is append-only.
 
@@ -101,9 +103,9 @@ BigDecimal linked = goals.readLinkedBalance(goal.getGoalId());               // 
 ActionPlanPersistenceAdapter plans = lifecycle.getActionPlanPersistenceAdapter();
 
 // CR01-11: Drafts are created only from persisted Insight evidence via
-// ActionPlanTriggerIntegration (invoked by the full-assessment flow). At the
-// current R-01 state (mappings empty) the gate generates NO drafts — see
-// ../contracts/24-decision-register.md.
+// ActionPlanTriggerIntegration (invoked by the full-assessment flow) using the
+// DEC-01 approved mapping (BPI/SPI/DPPI/SBI generate Drafts; FSI/UFAI are
+// advisory-only; FGI excluded) — see ../contracts/24-decision-register.md.
 
 // Dispatch coordination (after explicit user confirmation):
 ActionRequest request = new ActionRequest(
@@ -120,12 +122,18 @@ ActionResponse response = new ActionPlanningService(registry, dispatcher, stateS
 - Idempotency: one ActionID = one execution; same-ID replay returns the recorded response;
   same-ID different-content is rejected. Crash-window attempts restore as in-flight
   (`UNKNOWN`), never silently re-dispatched.
-- **PENDING DEPENDENCY:** `F1ActionExecutorPort` / `F2ActionExecutorPort` have no production
-  adapters (owner contracts outstanding). Do not write production adapters or simulated
-  outcomes until the contracts are confirmed.
-- Trigger-policy extension (after owner approval of R-01 mappings): add the approved
-  category→Action mapping to `TriggerPolicyEvaluator`'s mapping table — generation activates
-  per category without redesign. Until then it stays disabled for every category.
+- **Production dispatch (DEC-01/02):** dispatch a Draft through the production boundary:
+```java
+ActionResponse response = lifecycle.getProductionActionDispatchService()
+        .confirmAndDispatch(familyId, assessmentPeriod, payloadOverrideOrNull, null);
+```
+  `ProductionOwnerActionDispatcher` routes by ownerModule to `F1SavingsActionExecutor`
+  (real `SavingsService`) / `F2BudgetActionExecutor` (real `BudgetPlannerService`);
+  `DEBT-PAYMENT-PROPOSED` has no supported executor and returns `STATUS_UNAVAILABLE` —
+  never simulate success. R-05: expired Drafts are cancelled and refused (30 days,
+  `DraftExpiryPolicy`).
+- Trigger-policy extension: `TriggerPolicyEvaluator.mappedActionType` is the approved
+  DEC-01 table — changing it requires a new owner decision.
 
 ## 6. Persistence extension
 

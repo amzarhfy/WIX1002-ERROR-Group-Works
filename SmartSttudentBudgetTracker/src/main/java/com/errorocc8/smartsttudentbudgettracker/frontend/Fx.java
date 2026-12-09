@@ -192,8 +192,12 @@ public final class Fx {
                 : "The operation could not be completed.";
         showModal(ModalKind.ERROR, "Something went wrong", text, "OK", false);
         if (failure != null) {
-            System.err.println("[UI] " + failure.getClass().getSimpleName()
-                    + ": " + failure.getMessage());
+            // Full stack trace: a bare class+message line hides the failing
+            // frame for null-message exceptions (e.g. NPE).
+            System.err.println("[UI] " + failure);
+            for (StackTraceElement frame : failure.getStackTrace()) {
+                System.err.println("[UI]   at " + frame);
+            }
         }
     }
 

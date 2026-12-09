@@ -1,7 +1,7 @@
 # Cross-Feature Integration Contract
 
 **Status:** ACTIVE — actual contracts and dependency state
-**Last verified:** 2026-12-09 @ `ae75092` against source
+**Last verified:** 2026-12-09 @ `eaebd44` against source (production-readiness sync)
 **Authority:** `docs/integration/CROSS_FEATURE_DATA_CONTRACTS.md`,
 `docs/integration/INTEGRATION_ARCHITECTURE.md`, C-4 contract v1.1 (APPROVED) + rulings,
 `WP08_02_CORRECTION_02_IMPLEMENTATION_REPORT.md` (O-1/O-3), actual source. Spec ownership
@@ -65,8 +65,8 @@ never counted, and F3 must not infer category-month eligibility itself.
 | F1 recurring-income indicator | MNRI `INSUFFICIENT`, 0 observations (STANDARD role ≠ recurrence) | WP08-05 corrective report |
 | F1 `paymentsCompleteThrough` | PAS `INSUFFICIENT_DATA` | F1 adapter CP01 |
 | F1 debt-commitment vocabulary | DCRI commitments `INSUFFICIENT` (D-1) | F1 adapter CP01-05 |
-| F1 Custom Saving Target read | Goal linked balance reports null (never zero) via `F1SavingsTargetAdapter` | WP08-05 |
-| F1/F2 action-execution contracts | `F1ActionExecutorPort`/`F2ActionExecutorPort` have no production adapter; dispatch discloses unavailability, never simulates success | WP08-05 |
+| ~~F1 Custom Saving Target read~~ | **RESOLVED:** `F1SavingsTargetServiceAdapter` reads the real `SavingsService` — actual balance returned verbatim (a genuine RM0.00 is a real zero); unknown/blank/inactive/unavailable → null (never zero). Read-only. `F1SavingsTargetAdapter` (null-disclosing) remains the fallback when no savings service is supplied | Production-readiness programme |
+| ~~F1/F2 action-execution contracts~~ | **RESOLVED:** production executors implemented — `F1SavingsActionExecutor` (SAVINGS-TRANSFER-PROPOSED, SAVINGS-TARGET-UPDATE-PROPOSED via the real `SavingsService`) and `F2BudgetActionExecutor` (BUDGET-SET-PROPOSED absolute, BUDGET-ADJUST-PROPOSED relative delta with negative-result rejection, SPEND-CAP-PROPOSED via F2's own mapping) routed by `ProductionOwnerActionDispatcher`. F1/F2 validation is authoritative; unsupported types (incl. DEBT-PAYMENT-PROPOSED) disclose `STATUS_UNAVAILABLE`, never simulate success | Production-readiness programme |
 
 These are **PENDING DEPENDENCY** items, not implementation defects; the fail-safe outcomes
 are the approved behaviour.
@@ -98,6 +98,23 @@ write; the publication port is bound at composition and permanently disabled aft
 shutdown. O-1: the backend API handover boundary for the GUI is
 `../contracts/20-facade-and-lifecycle-api.md` (see also
 `WP08_02_FRONTEND_API_HANDOVER_NOTE.md` for the Nizar-facing reference).
+
+## 7b. Production dispatch architecture (production-readiness programme)
+
+- `ProductionOwnerActionDispatcher` routes a confirmed `ActionRequest` by `ownerModule` to
+  the owning feature's executor; unknown/unconfigured owners → `STATUS_UNAVAILABLE`.
+- `ProductionActionDispatchService.confirmAndDispatch(familyId, period, payloadOverride,
+  currentSourceState)`: R-05 expiry guard (cancelIfExpired) → crash-window guard
+  (spec §6.4) → CR11-C confirmation recorded on the request → stale-state + idempotency via
+  `ActionPlanningService` → owner execution → verbatim outcome persistence
+  (SUCCESS→COMPLETED, FAILED/CANCELLED→REJECTED, PENDING/UNKNOWN→IN_PROGRESS).
+- Wiring: `Feature3ApplicationLifecycle.setProductionExecutorFactories(F1ExecutorFactory,
+  F2ExecutorFactory)` + `getProductionActionDispatchService()`; `AppLauncher` binds
+  `F1SavingsActionExecutor(real SavingsService)` and `F2BudgetActionExecutor(real
+  BudgetPlannerService)`.
+- Persistence semantics: F2 execution mutates the live F2 service stores (authoritative);
+  durability relies on the repository save path wired in the application bootstrap — the
+  executor does not write F2 files itself.
 
 ## 8. Data-status vocabulary crossing the boundary
 

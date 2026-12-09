@@ -1,7 +1,7 @@
 # Getting Started — Feature 3 Development
 
 **Status:** ACTIVE — verified against the repository build
-**Last verified:** 2026-12-09 @ `ae75092` (1066 tests / 0 failures / 0 errors / 0 skipped)
+**Last verified:** 2026-12-09 @ `eaebd44` (1086 tests / 0 failures / 0 errors / 0 skipped)
 
 ---
 
@@ -20,7 +20,7 @@
 ## 2. Build and test commands
 
 ```bash
-./mvnw test                      # full suite (baseline: 1066 tests, all green)
+./mvnw test                      # full suite (baseline: 1086 tests, all green at eaebd44)
 ./mvnw test "-Dtest=Wp08FullLifecycleTest"          # one class
 ./mvnw test "-Dtest=GoalManagementVerificationTest+ActionPlanVerificationTest"   # focused set
 ./mvnw clean test-compile        # clean rebuild (use after branch switches or

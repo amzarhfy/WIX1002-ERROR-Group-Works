@@ -4,7 +4,7 @@
 **Course:** WIX1002 — Fundamentals of Programming
 **Maintained for:** Khairul (Project Leader, Feature 3 Owner) and Feature 3 developers
 **Status:** ACTIVE — developer documentation set
-**Last verified:** 2026-12-09 against repository state `docs/feature-3-architecture-proposal` @ `ae75092` (1066 tests / 0 failures / 0 errors / 0 skipped)
+**Last verified:** 2026-12-09 against repository state @ `eaebd44` (1086 tests / 0 failures / 0 errors / 0 skipped; production-readiness sync)
 **Authoring authorisation:** WP08-06-R3 (documentation authoring only; the 67 historical reports in this directory remain untouched pending the approved decommissioning plan)
 
 ---
@@ -85,7 +85,9 @@ never silently reconciled.
   (currently: WP08-03 and WP08-04 only — see `40-verification-and-status.md` §7).
 - **PENDING DEPENDENCY** — blocked on an external owner contract (F1/F2).
 - **PENDING OWNER DECISION** — requires Khairul; do not invent.
-- **DEFERRED** — deliberately postponed (e.g., D-C, GUI/bootstrap).
+- **DEFERRED** — deliberately postponed (e.g., D-C provider `finish_reason` handling).
+- **PENDING DEPENDENCY** — blocked on an external verification or owner dependency
+  (e.g., D-D Web Search).
 - **NOT VERIFIED** — no execution evidence exists.
 
 ## 6. Authoritative links
