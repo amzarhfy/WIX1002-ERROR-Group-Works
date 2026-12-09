@@ -28,17 +28,30 @@ public final class ActionPlanPersistenceAdapter {
     /** Persisted plan bookkeeping, one slot per logical plan. */
     private String[] familyIds = new String[8];
     private String[] periods = new String[8];
+    private java.time.Instant[] generatedAt = new java.time.Instant[8];
     private ActionPlanFileStore.Snapshot[] plans = new ActionPlanFileStore.Snapshot[8];
     private int planCount;
+
+    /** R-05 expiry policy (DEC-02); system clock by default, injectable for tests. */
+    private final DraftExpiryPolicy expiryPolicy;
 
     public ActionPlanPersistenceAdapter(ActionPlanFileStore store,
             ActionIdempotencyRegistry registry) throws IOException,
             PersistenceFormatException {
-        if (store == null || registry == null) {
-            throw new IllegalArgumentException("store and registry are required.");
+        this(store, registry, new DraftExpiryPolicy(
+                java.time.Clock.systemUTC()));
+    }
+
+    public ActionPlanPersistenceAdapter(ActionPlanFileStore store,
+            ActionIdempotencyRegistry registry, DraftExpiryPolicy expiryPolicy)
+            throws IOException, PersistenceFormatException {
+        if (store == null || registry == null || expiryPolicy == null) {
+            throw new IllegalArgumentException(
+                    "store, registry and expiryPolicy are required.");
         }
         this.store = store;
         this.registry = registry;
+        this.expiryPolicy = expiryPolicy;
         restore();
     }
 
@@ -47,14 +60,28 @@ public final class ActionPlanPersistenceAdapter {
      * Completed responses are re-registered via {@code reserve} +
      * {@code complete}; crash-window requests are re-registered as in-flight
      * and exposed through {@link #isDispatchUnresolved(String)}.
+     *
+     * <p>R-05 (DEC-02): expired Drafts are transitioned DRAFT → CANCELLED
+     * during restore and re-persisted, so an expired Draft can never be
+     * confirmed or dispatched after a restart. The identity key is released
+     * (CANCELLED is terminal) so a future recurrence can generate a fresh
+     * Draft; the ActionID remains reserved for audit/replay and is never
+     * consumed or reused.</p>
      */
     public final void restore() throws IOException, PersistenceFormatException {
         ActionPlanFileStore.Snapshot[] persisted = store.loadAll();
         this.plans = new ActionPlanFileStore.Snapshot[Math.max(8, persisted.length)];
         this.familyIds = new String[this.plans.length];
         this.periods = new String[this.plans.length];
+        this.generatedAt = new java.time.Instant[this.plans.length];
         this.planCount = 0;
-        for (ActionPlanFileStore.Snapshot snapshot : persisted) {
+        java.time.Instant[] persistedGeneratedAt = store.loadAllGeneratedAt();
+        boolean expiryChanged = false;
+        for (int p = 0; p < persisted.length; p++) {
+            ActionPlanFileStore.Snapshot snapshot = persisted[p];
+            java.time.Instant generation = persistedGeneratedAt != null
+                    && p < persistedGeneratedAt.length
+                    ? persistedGeneratedAt[p] : null;
             // Re-register the ActionID: a completed response replays
             // verbatim; an unresolved (PENDING) attempt is restored as
             // in-flight so no duplicate dispatch can occur.
@@ -64,17 +91,35 @@ public final class ActionPlanPersistenceAdapter {
                 registry.complete(snapshot.request.actionId(),
                         snapshot.latestResponse);
             }
+            if (expiryPolicy.isExpired(snapshot.lifecycle, generation)) {
+                // R-05: expired Draft → CANCELLED, disclosed on the plan.
+                ActionResponse expiryMarker = ActionResponse.pending(
+                        ResponseCode.PERMISSION_OR_CONSENT_REQUIRED,
+                        DraftExpiryPolicy.EXPIRY_REASON);
+                snapshot = new ActionPlanFileStore.Snapshot(
+                        snapshot.insightFamilyId, snapshot.assessmentPeriod,
+                        snapshot.request, ActionPlanLifecycle.CANCELLED,
+                        expiryMarker, false,
+                        appendAttempt(snapshot.responseHistory, expiryMarker));
+                registry.complete(snapshot.request.actionId(), expiryMarker);
+                expiryChanged = true;
+            }
             familyIds[planCount] = snapshot.insightFamilyId;
             periods[planCount] = snapshot.assessmentPeriod;
+            generatedAt[planCount] = generation;
             plans[planCount] = snapshot;
             planCount++;
+        }
+        if (expiryChanged) {
+            store.persistAll(currentPlans());
         }
     }
 
     /**
      * Registers a newly created Draft plan under its identity key and
      * persists it (key-insert and Draft-write are one durable operation —
-     * F-05 restart safety).
+     * F-05 restart safety). The generation instant is recorded for the
+     * R-05 30-day expiry evaluation.
      */
     public void registerDraft(String insightFamilyId, String assessmentPeriod,
             ActionRequest draftRequest) throws IOException,
@@ -88,7 +133,8 @@ public final class ActionPlanPersistenceAdapter {
         ActionPlanFileStore.Snapshot draft = new ActionPlanFileStore.Snapshot(
                 insightFamilyId, assessmentPeriod, draftRequest,
                 ActionPlanLifecycle.DRAFT, null, false);
-        append(draft);
+        java.time.Instant generation = expiryPolicy.now();
+        append(draft, generation);
         try {
             store.persistAll(currentPlans());
         } catch (IOException | PersistenceFormatException persistenceFailure) {
@@ -100,12 +146,60 @@ public final class ActionPlanPersistenceAdapter {
     }
 
     /**
+     * R-05 dispatch-time guard: an expired Draft can never be confirmed or
+     * dispatched. Called before any dispatch attempt.
+     *
+     * @return true when the plan for the key is an expired Draft
+     */
+    public boolean isDraftExpired(String insightFamilyId, String assessmentPeriod) {
+        int i = findKeyIndexAnyState(insightFamilyId, assessmentPeriod);
+        return i >= 0 && expiryPolicy.isExpired(plans[i].lifecycle, generatedAt[i]);
+    }
+
+    /**
+     * R-05: transitions an expired Draft to CANCELLED durably (evaluated
+     * before dispatch when restore did not already catch it).
+     *
+     * @return true when the plan was transitioned (it had expired)
+     */
+    public boolean cancelIfExpired(String insightFamilyId, String assessmentPeriod)
+            throws IOException, PersistenceFormatException {
+        int i = findKeyIndexAnyState(insightFamilyId, assessmentPeriod);
+        if (i < 0 || !expiryPolicy.isExpired(plans[i].lifecycle, generatedAt[i])) {
+            return false;
+        }
+        ActionPlanFileStore.Snapshot previous = plans[i];
+        ActionResponse expiryMarker = ActionResponse.pending(
+                ResponseCode.PERMISSION_OR_CONSENT_REQUIRED,
+                DraftExpiryPolicy.EXPIRY_REASON);
+        plans[i] = new ActionPlanFileStore.Snapshot(familyIds[i], periods[i],
+                previous.request, ActionPlanLifecycle.CANCELLED, expiryMarker,
+                false, appendAttempt(previous.responseHistory, expiryMarker));
+        try {
+            store.persistAll(currentPlans());
+        } catch (IOException | PersistenceFormatException persistenceFailure) {
+            plans[i] = previous;
+            throw persistenceFailure;
+        }
+        return true;
+    }
+
+    /**
      * Marks the PENDING-before-dispatch state durably (F-02 condition:
-     * written BEFORE the owner call).
+     * written BEFORE the owner call). R-05 guard: an expired Draft can
+     * never reach this point — the caller must evaluate
+     * {@link #cancelIfExpired(String, String)} first; this method refuses
+     * (fail-closed) when the target plan is an expired Draft.
      */
     public void recordDispatchAttempt(String insightFamilyId, String assessmentPeriod)
             throws IOException, PersistenceFormatException {
         int i = requireActiveKeyIndex(insightFamilyId, assessmentPeriod);
+        if (expiryPolicy.isExpired(plans[i].lifecycle, generatedAt[i])) {
+            throw new PersistenceFormatException(
+                    "R-05: the Draft Action Plan for (" + insightFamilyId
+                    + ", " + assessmentPeriod + ") has expired and cannot be"
+                    + " dispatched. " + DraftExpiryPolicy.EXPIRY_REASON);
+        }
         ActionPlanFileStore.Snapshot previous = plans[i];
         ActionResponse pendingMarker = new ActionResponse(
                 ResponseCode.STATUS_UNAVAILABLE, ExecutionStatus.PENDING, null,
@@ -199,6 +293,14 @@ public final class ActionPlanPersistenceAdapter {
         return planCount;
     }
 
+    /**
+     * @return a copy of all persisted plan snapshots (any lifecycle state),
+     *         for GUI rendering; never null
+     */
+    public ActionPlanFileStore.Snapshot[] listPlans() {
+        return currentPlans();
+    }
+
     private static ActionResponse[] appendAttempt(ActionResponse[] history,
             ActionResponse attempt) {
         ActionResponse[] base = history == null ? new ActionResponse[0] : history;
@@ -214,8 +316,19 @@ public final class ActionPlanPersistenceAdapter {
             planCount--;
             familyIds[planCount] = null;
             periods[planCount] = null;
+            generatedAt[planCount] = null;
             plans[planCount] = null;
         }
+    }
+
+    private int findKeyIndexAnyState(String insightFamilyId, String assessmentPeriod) {
+        for (int i = 0; i < planCount; i++) {
+            if (familyIds[i].equals(insightFamilyId)
+                    && periods[i].equals(assessmentPeriod)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ==================== helpers ====================
@@ -249,7 +362,7 @@ public final class ActionPlanPersistenceAdapter {
                 || lifecycle == ActionPlanLifecycle.SUPERSEDED;
     }
 
-    private void append(ActionPlanFileStore.Snapshot plan) {
+    private void append(ActionPlanFileStore.Snapshot plan, java.time.Instant generation) {
         if (planCount == plans.length) {
             ActionPlanFileStore.Snapshot[] grownPlans =
                     new ActionPlanFileStore.Snapshot[planCount * 2];
@@ -261,9 +374,14 @@ public final class ActionPlanPersistenceAdapter {
             String[] grownPeriods = new String[planCount * 2];
             System.arraycopy(periods, 0, grownPeriods, 0, planCount);
             periods = grownPeriods;
+            java.time.Instant[] grownGenerated =
+                    new java.time.Instant[planCount * 2];
+            System.arraycopy(generatedAt, 0, grownGenerated, 0, planCount);
+            generatedAt = grownGenerated;
         }
         familyIds[planCount] = plan.insightFamilyId;
         periods[planCount] = plan.assessmentPeriod;
+        generatedAt[planCount] = generation;
         plans[planCount] = plan;
         planCount++;
     }

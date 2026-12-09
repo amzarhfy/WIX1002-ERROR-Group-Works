@@ -411,6 +411,26 @@ public final class AppLauncher {
                         accountBook, adjustments, savings, debtAccounts, debtCommitments,
                         debtAllocations, payLater, subscriptions);
         F2ReadAdapter f2ReadAdapter = new DefaultF2ReadAdapter(budgetPlanner);
+        // Final production readiness programme: bind the production F1/F2
+        // action executors to the real owner services (approved technical
+        // settings). The owner services remain the sole mutation authorities.
+        f3Lifecycle.setProductionExecutorFactories(
+                new com.errorocc8.smartsttudentbudgettracker.advisor.action.F1ExecutorFactory() {
+                    @Override
+                    public com.errorocc8.smartsttudentbudgettracker.advisor.action
+                            .F1ActionExecutorPort create() {
+                        return new com.errorocc8.smartsttudentbudgettracker.advisor
+                                .action.F1SavingsActionExecutor(savings);
+                    }
+                },
+                new com.errorocc8.smartsttudentbudgettracker.advisor.action.F2ExecutorFactory() {
+                    @Override
+                    public com.errorocc8.smartsttudentbudgettracker.advisor.action
+                            .F2ActionExecutorPort create() {
+                        return new com.errorocc8.smartsttudentbudgettracker.advisor
+                                .action.F2BudgetActionExecutor(budgetPlanner);
+                    }
+                });
         f3Lifecycle.start(f1Services, f2ReadAdapter);
         AdvisoryFacade advisoryFacade = f3Lifecycle.getAdvisoryFacade();
 

@@ -21,9 +21,15 @@ import com.errorocc8.smartsttudentbudgettracker.advisor.insight.InsightRecord;
  *   <li>CR11-I: dismissed/resolved Insights never regenerate; only ACTIVE
  *       insights pass this gate (recurrence is a new active record from the
  *       lifecycle manager).</li>
- *   <li>R-01: the category-to-Action mapping is EMPTY at this level —
- *       automatic generation is DISABLED for every category until the owner
- *       approves mappings. Nothing is invented.</li>
+ *   <li>R-01 (DEC-01, owner-approved): the category-to-Action mapping is
+ *       ACTIVE. Two advisory-only categories (FSI, UFAI) map to
+ *       {@code NO-AUTO-ACTION} and remain ineligible for automatic Draft
+ *       generation — the Draft would carry no executable operation. The
+ *       four executable categories generate Drafts whose dispatch still
+ *       requires explicit user confirmation (CR11-C) and is executed only
+ *       by the owning feature's production executor; an owner executor that
+ *       cannot safely perform the operation discloses UNAVAILABLE rather
+ *       than simulating success.</li>
  * </ul>
  *
  * <p>Plain arrays and integer counters only (WIX1002 §4.2).</p>
@@ -39,6 +45,33 @@ public final class TriggerPolicyEvaluator {
             InsightCategory.UNUSUAL_FINANCIAL_ACTIVITY_INSIGHT,
             InsightCategory.SPENDING_BEHAVIOUR_INSIGHT
     };
+
+    /** The approved R-01 action type for each allowlisted category (DEC-01). */
+    private static final String MAPPING_BPI = "BUDGET-ADJUST-PROPOSED";
+    private static final String MAPPING_SPI = "SAVINGS-TRANSFER-PROPOSED";
+    private static final String MAPPING_FSI = "NO-AUTO-ACTION";
+    private static final String MAPPING_DPPI = "DEBT-PAYMENT-PROPOSED";
+    private static final String MAPPING_UFAI = "NO-AUTO-ACTION";
+    private static final String MAPPING_SBI = "SPEND-CAP-PROPOSED";
+
+    /**
+     * @return the owner-approved R-01 action type for a category, or null
+     *         when the category has no approved mapping (never invented).
+     */
+    public static String mappedActionType(InsightCategory category) {
+        if (category == null) {
+            return null;
+        }
+        return switch (category) {
+            case BUDGET_PERFORMANCE_INSIGHT -> MAPPING_BPI;
+            case SAVINGS_PROGRESS_INSIGHT -> MAPPING_SPI;
+            case FINANCIAL_STABILITY_INSIGHT -> MAPPING_FSI;
+            case DEBT_PAYLATER_PRESSURE_INSIGHT -> MAPPING_DPPI;
+            case UNUSUAL_FINANCIAL_ACTIVITY_INSIGHT -> MAPPING_UFAI;
+            case SPENDING_BEHAVIOUR_INSIGHT -> MAPPING_SBI;
+            default -> null;
+        };
+    }
 
     /** The outcome of one trigger evaluation. */
     public static final class TriggerDecision {
@@ -101,14 +134,27 @@ public final class TriggerPolicyEvaluator {
                     + " allowlist.", category);
         }
 
-        // R-01: no category-to-Action mapping is approved yet — automatic
-        // generation remains DISABLED for every category until the owner
-        // approves mappings. The gate is structured so an approved mapping
-        // is a data addition, not a redesign.
-        return new TriggerDecision(false,
-                "R-01: no owner-approved category-to-Action mapping exists for "
-                + category + "; automatic generation remains disabled.",
-                category);
+        // R-01 (DEC-01, owner-approved): apply the approved mapping.
+        // NO-AUTO-ACTION categories (FSI, UFAI) remain ineligible for
+        // automatic Draft generation — the Draft would carry no executable
+        // operation, so generating one would imply a capability that does
+        // not exist. Executable categories are now Draft-eligible (CR11-B
+        // still applies; CR11-C confirmation is enforced at dispatch).
+        String mappedAction = mappedActionType(category);
+        if (mappedAction == null) {
+            return new TriggerDecision(false,
+                    "R-01: no owner-approved category-to-Action mapping exists for "
+                    + category + "; automatic generation remains disabled.",
+                    category);
+        }
+        if ("NO-AUTO-ACTION".equals(mappedAction)) {
+            return new TriggerDecision(false,
+                    "R-01: " + category + " maps to NO-AUTO-ACTION (advisory"
+                    + " only) — no Action Plan is generated; review the"
+                    + " insight guidance instead.",
+                    category);
+        }
+        return new TriggerDecision(true, null, category);
     }
 
     /** @return true when the category is on the CR11-E allowlist */

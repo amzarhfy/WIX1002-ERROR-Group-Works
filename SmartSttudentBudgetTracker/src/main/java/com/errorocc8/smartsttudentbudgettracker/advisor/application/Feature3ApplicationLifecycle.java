@@ -145,6 +145,12 @@ public final class Feature3ApplicationLifecycle {
             actionPlanPersistenceAdapter;
     private com.errorocc8.smartsttudentbudgettracker.advisor.action.ActionPlanTriggerIntegration
             actionPlanTriggerIntegration;
+    private com.errorocc8.smartsttudentbudgettracker.advisor.action.ProductionActionDispatchService
+            productionDispatchService;
+    private com.errorocc8.smartsttudentbudgettracker.advisor.action.F1ExecutorFactory
+            f1ExecutorFactory;
+    private com.errorocc8.smartsttudentbudgettracker.advisor.action.F2ExecutorFactory
+            f2ExecutorFactory;
     private final Object stateLock = new Object();
     private LifecycleState state = LifecycleState.NOT_STARTED;
     private boolean shutdownRequested;
@@ -319,14 +325,23 @@ public final class Feature3ApplicationLifecycle {
         // WP08-05 corrective F-02: goal/action/trigger services are composed
         // BEFORE the state lock so the facade can carry the CR01-11 hook
         // referencing the integration; a corrupt store fails closed here.
+        // Final production readiness programme: the goal service now reads
+        // linked balances through the PRODUCTION F1 savings-target adapter
+        // (real SavingsService) — F1 remains read-only for F3.
+        com.errorocc8.smartsttudentbudgettracker.advisor.goal.SavingsTargetBoundary
+                savingsBoundary =
+                f1Services.savings() != null
+                        ? new com.errorocc8.smartsttudentbudgettracker.advisor.goal
+                                .F1SavingsTargetServiceAdapter(f1Services.savings())
+                        : new com.errorocc8.smartsttudentbudgettracker.advisor.goal
+                                .F1SavingsTargetAdapter();
         try {
             goalManagementService = new com.errorocc8.smartsttudentbudgettracker
                     .advisor.goal.GoalManagementService(
                     new com.errorocc8.smartsttudentbudgettracker.advisor.goal
                             .GoalFileStore(com.errorocc8.smartsttudentbudgettracker
                             .advisor.goal.GoalFileStore.DEFAULT_GOALS_PATH),
-                    new com.errorocc8.smartsttudentbudgettracker.advisor.goal
-                            .F1SavingsTargetAdapter());
+                    savingsBoundary);
         } catch (java.io.IOException | com.errorocc8.smartsttudentbudgettracker
                 .advisor.storage.codec.PersistenceFormatException goalStartupFailure) {
             throw new IllegalStateException(
@@ -509,8 +524,8 @@ public final class Feature3ApplicationLifecycle {
 
     /**
      * WP08-05 (CR01-11): publishes the trigger integration; only available
-     * in {@code RUNNING} state. Automatic Draft generation remains disabled
-     * for every category while R-01 mappings are unapproved.
+     * in {@code RUNNING} state. Automatic Draft generation uses the
+     * owner-approved R-01 mappings (DEC-01) with all CR11 gates preserved.
      */
     public com.errorocc8.smartsttudentbudgettracker.advisor.action.ActionPlanTriggerIntegration
             getActionPlanTriggerIntegration() {
@@ -521,6 +536,60 @@ public final class Feature3ApplicationLifecycle {
                         + " available while the application lifecycle is RUNNING.");
             }
             return actionPlanTriggerIntegration;
+        }
+    }
+
+    /**
+     * Final production readiness programme: publishes the production
+     * dispatch boundary (R-05 expiry guard + confirmation gate + stale-state
+     * protection + idempotency + owner routing to the real F1/F2 executors).
+     * Null executors are permitted — an unconfigured owner is disclosed as
+     * UNAVAILABLE, never fabricated. Lazy-composed so the executors bind to
+     * the F1/F2 services supplied at start().
+     */
+    public com.errorocc8.smartsttudentbudgettracker.advisor.action.ProductionActionDispatchService
+            getProductionActionDispatchService() {
+        synchronized (stateLock) {
+            if (state != LifecycleState.RUNNING || actionPlanPersistenceAdapter == null) {
+                throw new IllegalStateException(
+                        "Feature 3 Action dispatch is only available while"
+                        + " the application lifecycle is RUNNING.");
+            }
+            if (productionDispatchService == null) {
+                com.errorocc8.smartsttudentbudgettracker.advisor.action.F1ActionExecutorPort f1Executor =
+                        f1ExecutorFactory != null ? f1ExecutorFactory.create() : null;
+                com.errorocc8.smartsttudentbudgettracker.advisor.action.F2ActionExecutorPort f2Executor =
+                        f2ExecutorFactory != null ? f2ExecutorFactory.create() : null;
+                var dispatcher = new com.errorocc8.smartsttudentbudgettracker
+                        .advisor.action.ProductionOwnerActionDispatcher(
+                        f1Executor, f2Executor);
+                var planning = new com.errorocc8.smartsttudentbudgettracker
+                        .advisor.action.ActionPlanningService(
+                        new com.errorocc8.smartsttudentbudgettracker.advisor.action
+                                .ActionIdempotencyRegistry(),
+                        dispatcher,
+                        () -> String.valueOf(java.time.Instant.now()));
+                productionDispatchService = new com.errorocc8.smartsttudentbudgettracker
+                        .advisor.action.ProductionActionDispatchService(
+                        actionPlanPersistenceAdapter, planning);
+            }
+            return productionDispatchService;
+        }
+    }
+
+    /**
+     * Installs the production F1/F2 executor factories (called by the
+     * application bootstrap before start()); each factory supplies one
+     * executor bound to the owner's real services. Null clears a factory.
+     */
+    public void setProductionExecutorFactories(
+            com.errorocc8.smartsttudentbudgettracker.advisor.action.F1ExecutorFactory
+                    f1ExecutorFactory,
+            com.errorocc8.smartsttudentbudgettracker.advisor.action.F2ExecutorFactory
+                    f2ExecutorFactory) {
+        synchronized (stateLock) {
+            this.f1ExecutorFactory = f1ExecutorFactory;
+            this.f2ExecutorFactory = f2ExecutorFactory;
         }
     }
 

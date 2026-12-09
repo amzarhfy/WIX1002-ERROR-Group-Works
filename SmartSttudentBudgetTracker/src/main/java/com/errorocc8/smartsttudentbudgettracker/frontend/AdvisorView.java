@@ -178,7 +178,46 @@ public class AdvisorView extends VBox {
         TextField amount = new TextField();
         amount.setPromptText("0.00");
         TextField linkedId = new TextField();
-        linkedId.setPromptText("optional F1 target id");
+        linkedId.setPromptText("required for SAVINGS — pick below");
+
+        // OBS-002: SAVINGS goals require a real linked F1 target; offer the
+        // actual existing targets instead of free-text that the backend only
+        // rejects after submission.
+        var f1Targets = backend.savings.getTargets();
+        for (var f1Target : f1Targets) {
+            if (f1Target.active()) {
+                linkedId.setText(f1Target.id());
+                break;
+            }
+        }
+        if (f1Targets.length > 0) {
+            var ids = new ComboBox<String>();
+            for (var f1Target : f1Targets) {
+                if (f1Target.active()) {
+                    ids.getItems().add(f1Target.id());
+                }
+            }
+            if (!ids.getItems().isEmpty()) {
+                ids.getSelectionModel().selectFirst();
+                // keep free-text field in sync with the picker
+                ids.valueProperty().addListener((obs, oldV, newV) -> {
+                    if (newV != null) {
+                        linkedId.setText(newV);
+                    }
+                });
+                // Inserted below via the dialog rows
+                if (!Fx.form("New Financial Goal")
+                        .add(Fx.field("Type", typeBox))
+                        .add(Fx.field("Title", title))
+                        .add(Fx.field("Target amount (RM)", amount))
+                        .add(Fx.field("Linked savings target", ids))
+                        .show()) {
+                    return;
+                }
+                finishGoalCreation(typeBox, title, amount, linkedId);
+                return;
+            }
+        }
 
         if (!Fx.form("New Financial Goal")
                 .add(Fx.field("Type", typeBox))
@@ -188,18 +227,71 @@ public class AdvisorView extends VBox {
                 .show()) {
             return;
         }
+        finishGoalCreation(typeBox, title, amount, linkedId);
+    }
+
+    /**
+     * OBS-002: validates the SAVINGS linked-target input against the real
+     * F1 targets BEFORE submission, then performs goal creation, persistence
+     * and UI refresh as separated steps so a failure in one phase is
+     * reported for that phase (GAP-001: no swallowed combined-failure NPE).
+     */
+    private void finishGoalCreation(ComboBox<String> typeBox, TextField title,
+            TextField amount, TextField linkedId) {
         try {
-            BigDecimal target = Fx.parseAmount(amount.getText());
+            // ---- validation phase ----
+            String titleText = title.getText() == null ? "" : title.getText().trim();
+            String typeText = typeBox.getValue() == null
+                    ? GoalRecord.GoalType.SAVINGS.name() : typeBox.getValue();
+            GoalRecord.GoalType type = GoalRecord.GoalType.valueOf(typeText);
+            BigDecimal target;
+            try {
+                target = Fx.parseAmount(amount.getText() == null
+                        ? "" : amount.getText().trim());
+            } catch (NumberFormatException malformed) {
+                Fx.showError("Enter a valid target amount, e.g. 250.00.", malformed);
+                return;
+            }
             if (target.signum() <= 0) {
                 Fx.showError("The target amount must be above zero.", null);
                 return;
             }
             String linked = linkedId.getText() == null ? "" : linkedId.getText().trim();
-            goals.createGoal(GoalRecord.GoalType.valueOf(String.valueOf(typeBox.getValue())),
-                    title.getText().trim(), target, linked.isEmpty() ? null : linked);
-            app.refreshAll();
+            if (type == GoalRecord.GoalType.SAVINGS) {
+                if (linked.isEmpty()) {
+                    Fx.showError("A SAVINGS goal needs a linked F1 custom"
+                            + " saving target.", null);
+                    return;
+                }
+                boolean exists = false;
+                for (var f1Target : backend.savings.getTargets()) {
+                    if (f1Target.id().equals(linked) && f1Target.active()) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    Fx.showError("Linked F1 target '" + linked
+                            + "' does not exist among your active savings"
+                            + " targets.", null);
+                    return;
+                }
+            }
+            // ---- creation + persistence phase (single backend call) ----
+            goals.createGoal(type, titleText, target,
+                    linked.isEmpty() ? null : linked);
+            // ---- refresh phase (reported separately from creation) ----
+            try {
+                app.refreshAll();
+            } catch (RuntimeException refreshFailure) {
+                Fx.showError("The goal was created, but the screen could not"
+                        + " be refreshed. Reopen the Advisor tab.",
+                        refreshFailure);
+                return;
+            }
+            Fx.info("Goal '" + titleText + "' created and saved.", "Goal Created");
         } catch (Exception failure) {
-            Fx.showError("The goal could not be created: " + failure.getMessage(), failure);
+            Fx.showError("The goal could not be created: " + failure, failure);
         }
     }
 
@@ -303,7 +395,8 @@ public class AdvisorView extends VBox {
     }
 
     private VBox planCard(ActionPlanFileStore.Snapshot plan) {
-        Label title = new Label(plan.request.actionType() + " · " + plan.lifecycle);
+        Label title = new Label(plan.request.actionType() + " · " + plan.lifecycle
+                + " · owner " + plan.request.ownerModule());
         title.getStyleClass().add("tx-description");
         Label meta = new Label("Key: (" + plan.insightFamilyId + ", "
                 + plan.assessmentPeriod + ")");
@@ -331,7 +424,128 @@ public class AdvisorView extends VBox {
 
         VBox card = new VBox(4, title, meta, status);
         card.getStyleClass().add("tx-card");
+
+        // Confirm-and-dispatch for Draft plans: CR11-C explicit confirmation
+        // modal, R-05 expiry guard and the owner's authoritative result are
+        // handled by the production dispatch service.
+        if (plan.lifecycle == com.errorocc8.smartsttudentbudgettracker.advisor.action
+                .ActionPlanLifecycle.DRAFT) {
+            Button dispatch = new Button("Review & Dispatch");
+            dispatch.getStyleClass().add("link-button");
+            String familyId = plan.insightFamilyId;
+            String period = plan.assessmentPeriod;
+            String actionType = plan.request.actionType();
+            String owner = plan.request.ownerModule();
+            dispatch.setOnAction(event -> confirmAndDispatchDraft(
+                    familyId, period, actionType, owner));
+            card.getChildren().add(dispatch);
+        }
         return card;
+    }
+
+    /**
+     * CR11-C confirmation flow for one Draft Action Plan. The user supplies
+     * the concrete payload values (target/category, amount) before any
+     * financial execution; the owner feature validates and executes, and
+     * its authoritative response is disclosed verbatim - including
+     * rejection, failure or unavailability.
+     */
+    private void confirmAndDispatchDraft(String familyId, String period,
+            String actionType, String owner) {
+        TextField value1 = new TextField();
+        TextField value2 = new TextField();
+
+        String firstLabel = switch (actionType) {
+            case "SAVINGS-TRANSFER-PROPOSED" -> "Target ID";
+            case "BUDGET-ADJUST-PROPOSED", "SPEND-CAP-PROPOSED",
+                 "BUDGET-SET-PROPOSED" -> "Transaction / budget category ID";
+            default -> "Reference ID";
+        };
+        String secondLabel = switch (actionType) {
+            case "SAVINGS-TRANSFER-PROPOSED" -> "Amount to allocate (RM)";
+            case "SPEND-CAP-PROPOSED", "BUDGET-SET-PROPOSED" -> "New budget amount (RM)";
+            case "BUDGET-ADJUST-PROPOSED" -> "Adjustment (+/- RM)";
+            default -> "Amount (RM)";
+        };
+        value1.setPromptText(firstLabel);
+        value2.setPromptText(secondLabel);
+
+        if (!Fx.form("Confirm Action Plan - " + actionType)
+                .addNote("Owner module: " + owner + ". The owning feature will"
+                        + " validate and execute this change; its result is"
+                        + " reported verbatim (rejections and failures are"
+                        + " disclosed, never hidden).")
+                .add(Fx.field(firstLabel, value1))
+                .add(Fx.field(secondLabel, value2))
+                .show()) {
+            return;
+        }
+        try {
+            String id = value1.getText() == null ? "" : value1.getText().trim();
+            String amt = value2.getText() == null ? "" : value2.getText().trim();
+            if (id.isEmpty() || amt.isEmpty()) {
+                Fx.showError("Both values are required before dispatch.", null);
+                return;
+            }
+            String payload = switch (actionType) {
+                case "SAVINGS-TRANSFER-PROPOSED" ->
+                        "targetId=" + id + ";amount=" + amt;
+                case "BUDGET-ADJUST-PROPOSED" ->
+                        payloadForBudgetAdjust(id, amt);
+                case "SPEND-CAP-PROPOSED" ->
+                        "transactionCategoryId=" + id + ";amount=" + amt;
+                case "BUDGET-SET-PROPOSED" ->
+                        "categoryId=" + id + ";amount=" + amt;
+                default -> "reference=" + id + ";amount=" + amt;
+            };
+            if (payload == null) {
+                return; // error already shown for malformed budget payload
+            }
+            if (!Fx.confirm("Dispatch this " + actionType + " to " + owner
+                    + " with payload: " + payload + ". The owning feature"
+                    + " will execute the change on its own records.",
+                    "CR11-C Confirmation")) {
+                return;
+            }
+            var response = backend.f3Lifecycle.getProductionActionDispatchService()
+                    .confirmAndDispatch(familyId, period, payload, null);
+            Fx.info("Owner response: " + response.responseCode() + " / "
+                    + response.executionStatus()
+                    + (response.detail() == null ? "" : " - " + response.detail()),
+                    "Dispatch Result");
+            app.refreshAll();
+        } catch (Exception failure) {
+            Fx.showError("The dispatch could not be completed: " + failure, failure);
+        }
+    }
+
+    /**
+     * Budget adjust needs the F2 period id for the current month; builds the
+     * executor payload. Shows an error and returns null for malformed input.
+     */
+    private String payloadForBudgetAdjust(String categoryIdOrTxId, String amountText) {
+        try {
+            Fx.parseAmount(amountText);
+        } catch (NumberFormatException malformed) {
+            Fx.showError("Enter a valid adjustment amount, e.g. 50.00 or -20.00.", malformed);
+            return null;
+        }
+        var periods = backend.budgetPlanner.getPeriods().all();
+        String periodId = null;
+        java.time.YearMonth current = java.time.YearMonth.now();
+        for (var p : periods) {
+            if (current.toString().equals(p.getYearMonth())) {
+                periodId = p.getId();
+                break;
+            }
+        }
+        if (periodId == null) {
+            Fx.showError("No active budget period exists for " + current
+                    + "; create one in the Budget Planner first.", null);
+            return null;
+        }
+        return "periodId=" + periodId + ";categoryId=" + categoryIdOrTxId
+                + ";delta=" + amountText;
     }
 
     // ------------------------------------------------------------------
